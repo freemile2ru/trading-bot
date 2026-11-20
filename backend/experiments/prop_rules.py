@@ -37,7 +37,9 @@ HALT_DAILY_PCT, FLATTEN_DAILY_PCT = 1.5, 2.25         # ours, of the firm's 3%
 HALT_DD_PCT, FLATTEN_DD_PCT = 4.0, 5.0                # ours, of the firm's 6%
 RISK_PCT = {"reversal": 0.4, "auction": 1.0}          # % of the account at the stop, per source
 MAX_MARGIN_PCT = 2.0                                  # of the account as margin on one leg: $500 on $25K (2026-11-18, the AMD trade)
-MAX_OPEN_BY_SOURCE = {"reversal": 4, "auction": 2}
+MAX_OPEN_BY_SOURCE = {"reversal": 5, "auction": 2}       # reversal 5 since 2026-11-20 (was 4): the cap refused 36 entries in 11 days whose
+                                                      # lane legs averaged the same +0.22R as the ones taken — a throttle, not a filter;
+                                                      # at 0.4% risk five legs stopped at once cost 2% of the account, under the 3% day
 # Binance's "1000X" perps are Hyperliquid's "kX".
 THOUSANDS = {"1000PEPE": "kPEPE", "1000SHIB": "kSHIB", "1000BONK": "kBONK", "1000FLOKI": "kFLOKI", "1000LUNC": "kLUNC",
              "1000SATS": "kSATS", "1000RATS": "kRATS", "1000CAT": "kCAT", "1000CHEEMS": "kCHEEMS", "1000WHY": "kWHY", "1000MOG": "kMOG",

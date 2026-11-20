@@ -88,7 +88,7 @@ def test_reversal_picks_open_under_the_rules_and_coins_the_firm_lacks_are_refuse
 def test_the_books_own_caps_hold_before_the_firms(book):
     w, prices = book
     now = time.time()
-    syms = ["ZECUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT"]
+    syms = ["ZECUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "XRPUSDT"]   # one more than the cap of 5
     for s in syms:
         prices[s] = 100.0
     uni = {**UNIVERSE, "SOL": {"szDecimals": 2}, "DOGE": {"szDecimals": 0}}
@@ -97,9 +97,9 @@ def test_the_books_own_caps_hold_before_the_firms(book):
         return uni
     prop.universe = u
     opened = asyncio.run(prop.mirror_reversal([(s, "short") for s in syms], {}, now))
-    assert len(opened) == R.MAX_OPEN_BY_SOURCE["reversal"] == 4
+    assert len(opened) == R.MAX_OPEN_BY_SOURCE["reversal"] == 5           # 5 since 2026-11-20
     refused = [e for e in kv.get_sync(prop.LOG_KEY) if e["event"] == "refused"]
-    assert refused and "our cap 4" in refused[-1]["why"]
+    assert refused and "our cap 5" in refused[-1]["why"]
 
 
 def test_a_leg_never_puts_up_more_than_the_margin_cap(book):
