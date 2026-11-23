@@ -419,7 +419,7 @@ async def trade_history(
 
 
 # Every system the Trades page can filter on — the trading books and the Lab's experiment books.
-SYSTEM_PATTERN = "^((main|auto|scalper|impulse)(_live)?|auto_rules|signals_claude|signals_rules|claude_swing|hold72|fade24|events|weekly_rs|cascade|carry|carry_q|unlocks|vol_premium|copy_trading|copy_stocks|copy_futures|copy_(crypto|stocks|futures)_(wide|fast|late)|multi_factor|auction|burst_up|burst_dip|burst_down|burst_rip|prop|reversal_index|composite|(stocks|futures)_(trend|rules|claude))$"
+SYSTEM_PATTERN = "^((main|auto|scalper|impulse)(_live)?|auto_rules|signals_claude|signals_rules|claude_swing|hold72|fade24|events|weekly_rs|cascade|carry|carry_q|unlocks|vol_premium|copy_trading|copy_stocks|copy_futures|copy_(crypto|stocks|futures)_(wide|fast|late)|multi_factor|auction|burst_up|burst_dip|burst_down|burst_rip|prop|reversal_index|composite|trend_long|(stocks|futures)_(trend|rules|claude))$"
 
 
 @router.get("/trades/all")
@@ -603,6 +603,29 @@ async def entry_cells_report():
     return await asyncio.to_thread(entry_cells.report)
 
 
+@router.get("/trend-long")
+async def trend_long_status():
+    """The trend-long book (experiments/trend_long.py, 2026-11-23): each coin's close against its 50-day mean, what is held, the verdict."""
+    from experiments import trend_long
+    return await asyncio.to_thread(trend_long.status)
+
+
+@router.get("/short-heat")
+async def short_heat_report():
+    """The shared short heat (trading/short_heat.py, 2026-11-23): open short risk at the stops across the books that take the
+    same shorts, the cap, and the legs it skipped."""
+    from trading import short_heat
+    return await asyncio.to_thread(short_heat.report)
+
+
+@router.get("/short-gate")
+async def short_gate_report():
+    """The short gate (trading/short_gate.py, 2026-11-20): whether the directional short books may open now, the rule, the lab's
+    evidence, and the shorts it refused scored 24h on with their pre-registered verdict."""
+    from trading import short_gate
+    return await short_gate.report()
+
+
 @router.post("/entry-cells/run")
 async def entry_cells_run(limit: int = Query(50, ge=1, le=500)):
     """Backfill the entry conditions for closed trades without a record, and settle the reversal long shadow."""
@@ -644,10 +667,12 @@ async def prop_tick_now():
 
 
 @router.get("/composite")
-async def composite_status():
+async def composite_status(book: str = Query("composite", pattern="^composite(_wide)?$")):
     """The One book tab: the single system's ledger against its floors, the daily record against the target, the legs, the log."""
     from experiments import composite
-    return await asyncio.to_thread(composite.status)
+    if book != composite.BOOK and not composite.shadow_on():
+        raise HTTPException(404, "the wide-floor shadow runs beside the owner's book only")
+    return await asyncio.to_thread(composite.status, book)
 
 
 @router.post("/composite/reset")

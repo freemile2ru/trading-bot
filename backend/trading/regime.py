@@ -9,6 +9,9 @@
               On a year of 15m data (research/quiet_market_lab.py) BTC was quiet 23% of the time, and no
               quiet-market strategy we tried — range fades, squeeze breakouts, 24h reversal — made money
               after costs: tight ranges mean tight stops, so fees take ~0.17R a trade. Quiet = sit out.
+  breadth     the share of BREADTH_COINS (the 39 large perps of the research panel) up over the last 24h. The short
+              gate reads it: a day with nearly every coin green is a thrust, and shorts opened into one lose
+              (research/momentum_turn_lab.py, 2026-11-23).
 
 Stamped on every new trade (regime_at_entry) and every scan reading, cached for 15 minutes.
 """
@@ -23,6 +26,10 @@ CALM_BELOW = 37.0                 # matches AUTOTRADER_MAX_BTC_VOL: the 1-year r
 QUIET_X, BUSY_X = 0.7, 1.5
 TTL = 900
 _cache: dict = {"at": 0.0, "value": None}
+BREADTH_COINS = ("ETHUSDT SOLUSDT QNTUSDT ZECUSDT XRPUSDT NEARUSDT SUIUSDT WLDUSDT DOGEUSDT HYPEUSDT ENAUSDT UNIUSDT TAOUSDT PUMPUSDT "
+                 "SOONUSDT BNBUSDT AVAXUSDT 1000PEPEUSDT ARBUSDT BCHUSDT ONDOUSDT LINKUSDT FILUSDT ADAUSDT DASHUSDT LTCUSDT AAVEUSDT "
+                 "RAREUSDT PENGUUSDT TRUMPUSDT SAGAUSDT WUSDT PHAUSDT XLMUSDT ONEUSDT DOTUSDT GRASSUSDT RUNEUSDT RAYSOLUSDT").split()
+BREADTH_MIN_N = 20                # fewer coins quoted than this and there is no reading
 
 
 def label(trend: str | None, vol: float | None) -> str | None:
@@ -52,6 +59,22 @@ async def _activity() -> dict:
             "activity_ratio": round(ratio, 2) if ratio else None}
 
 
+async def _breadth() -> dict:
+    """The share of the panel's coins up over the last 24h, from the futures 24h tickers (one call)."""
+    from data.binance_client import FAPI
+    from data.http import get_json
+    try:
+        rows = await get_json(f"{FAPI}/ticker/24hr", timeout=15.0)
+        want = set(BREADTH_COINS)
+        chg = [float(r["priceChangePercent"]) for r in rows if r.get("symbol") in want]
+    except Exception as e:
+        logger.warning("Breadth unavailable (%s)", e)
+        return {"breadth_24h": None}
+    if len(chg) < BREADTH_MIN_N:
+        return {"breadth_24h": None}
+    return {"breadth_24h": round(sum(1 for x in chg if x > 0) / len(chg), 3), "breadth_n": len(chg)}
+
+
 async def current() -> dict | None:
     """The regime right now, or None if BTC data is unavailable (never blocks a trade)."""
     if time.time() - _cache["at"] < TTL and _cache["value"]:
@@ -66,7 +89,7 @@ async def current() -> dict | None:
         vol = await btc_vol_pct()
         value = {"btc_trend": trend, "btc_vol_30d": round(vol, 1) if vol is not None else None,
                  "btc_7d_pct": round((closes[-1] / closes[-8] - 1) * 100, 2) if len(closes) >= 8 else None,
-                 "label": label(trend, vol), **await _activity()}
+                 "label": label(trend, vol), **await _activity(), **await _breadth()}
     except Exception as e:
         logger.warning("Regime unavailable (%s)", e)
         return _cache["value"]

@@ -20,6 +20,12 @@ book (experiments/copy_trading.py), each with its own caps. The user's framing i
 The caps the user agreed to scale with the budget (2026-11-14): the lane's net-exposure cap 25 → 100% of equity, its leg
 cap 8 → 25%, its heat cap from the budget share; the copy leg cap 25 → 100% of the book and gross 150 → 300%. The 4% coin
 cap and one-trade-one-system stay. DAILY_RISK_PCT=0 turns all of this off and every book sizes as before.
+
+2026-11-23: the default is 5% ($2,500 a day on $50k), was 10% (the user: "do all", on the recommendation). The day's research
+found no edge in the short lanes beyond a falling market — on three years the reversal short loses about its fees in every
+slice (research/short_rally_lab.py) — and the three days to 11-23 lost about $2,800 at the old size. Half the budget is half
+of every leg in the sharing books (the lane's shorts and the two copy books); nothing here changes expectancy. An instance
+whose environment sets DAILY_RISK_PCT keeps its own number.
 """
 from __future__ import annotations
 
@@ -31,7 +37,7 @@ from storage import state as kv
 
 logger = logging.getLogger("trading.risk_budget")
 
-DAILY_RISK_PCT = float(os.getenv("DAILY_RISK_PCT", "10"))
+DAILY_RISK_PCT = float(os.getenv("DAILY_RISK_PCT", "5"))
 DAILY_TARGET_USD = float(os.getenv("DAILY_TARGET_USD", "500"))
 BASE_BOOK = os.getenv("DAILY_RISK_BASE_BOOK", "auto")
 ENABLED = DAILY_RISK_PCT > 0

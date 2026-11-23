@@ -183,6 +183,12 @@ async def tick(now: float | None = None) -> list[dict]:
             continue
         equity = w.get_portfolio()["total_equity"] or 1
         side = BOOKS[book].get("side", "long"); sgn = 1 if side == "long" else -1
+        if side == "short":
+            from trading import short_gate                                                 # the short gate (2026-11-20): the burst is dropped, not kept
+            gated = await short_gate.shorts_off(now)
+            if gated:
+                logger.info("%s %s skipped: %s", book, q["symbol"], await short_gate.refuse(book, q["symbol"], now, price, gated))
+                continue
         try:
             from experiments import entry_cells
             btc24 = await entry_cells.btc24_pct(now)                                   # the regime at entry, for the later read by trend

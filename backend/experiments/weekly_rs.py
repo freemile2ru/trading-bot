@@ -133,6 +133,12 @@ async def rebalance(force: bool = False, now: datetime | None = None) -> dict | 
         if d == "long" and sides.longs_off(BOOK):                                              # the side switch (2026-11-17)
             logger.info("Weekly RS long %s skipped: %s", sym, await sides.refuse(BOOK, sym, time.time(), price))
             continue
+        if d == "short":
+            from trading import short_gate                                                     # the short gate (2026-11-20)
+            gated = await short_gate.shorts_off()
+            if gated:
+                logger.info("Weekly RS short %s skipped: %s", sym, await short_gate.refuse(BOOK, sym, time.time(), price, gated))
+                continue
         s = 1 if d == "long" else -1
         try:
             from autotrader import sizing

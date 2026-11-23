@@ -18,6 +18,7 @@ def book(tmp_path, monkeypatch):
     monkeypatch.setattr(books, "ENABLED", True)
     monkeypatch.setattr(book_switches, "enabled", lambda name: True)
     kv.delete_sync(composite.STATE_KEY, composite.LOG_KEY)
+    kv.delete_sync(*composite._keys(composite.SHADOW))
     prices = {"ZECUSDT": 100.0, "TAOUSDT": 400.0, "NEARUSDT": 3.0, "PLTRUSDT": 150.0, "SOLUSDT": 80.0}
 
     async def price(sym):
@@ -93,7 +94,7 @@ def test_the_floors_halt_then_flatten_and_the_drawdown_stops_the_book(book):
     assert out["acted"] and len(out["acted"]["flattened"]) == 4 and w.get_portfolio()["open_trades"] == []
     s = composite.status()
     assert s["flattens"] == 1 and s["halts"] == 1 and s["phase"] == "running" and s["assess"]["daily_loss_pct"] >= 1.0
-    # a new day: the floors re-base on the balance; four more legs stop out in full (−$2,000) → the 5% drawdown stops the book
+    # a new day: the floors re-base (flat, so equity = balance); four more legs stop out in full (−$2,000) → the 5% drawdown stops the book
     st = composite._state(); st["day"] = "2000-01-01"; composite._save(st)
     asyncio.run(composite.tick(now + 86_400))
     assert composite.status()["assess"]["daily_loss_pct"] == 0.0
@@ -112,3 +113,59 @@ def test_the_floors_halt_then_flatten_and_the_drawdown_stops_the_book(book):
     # reset: running again from the plan's money, the ledger kept
     st = asyncio.run(composite.reset("test"))
     assert st["phase"] == "running" and composite.status()["closed_n"] == 0            # the record restarts with the floors
+
+
+def test_the_day_starts_from_equity_so_an_overnight_open_loss_is_not_todays(book):
+    """2026-11-22: the book rolled the day $498 down on open legs and halted on that tick, because the day was measured
+    from the balance. From equity, the carried loss is yesterday's; only what is lost after the roll counts."""
+    w, prices = book
+    now = time.time()
+    asyncio.run(composite.tick(now))
+    coins = ["ZECUSDT", "TAOUSDT", "NEARUSDT", "SOLUSDT"]
+    for c in coins:
+        prices[c] = 100.0
+    assert len(asyncio.run(composite.mirror_reversal([(c, "short") for c in coins], {}, now))) == 4
+    w.update_prices({c: 101.4 for c in coins})                               # −$280 open, under the halt
+    assert asyncio.run(composite.tick(now + 60))["assess"]["action"] == "ok"
+    st = composite._state(); st["day"] = "2000-01-01"; composite._save(st)   # midnight, the legs still open and under water
+    out = asyncio.run(composite.tick(now + 120))
+    s = composite.status()
+    assert out["assess"]["action"] == "ok" and s["halted_day"] is None and s["assess"]["daily_loss_pct"] == 0.0
+    assert s["sod_balance"] == s["equity"] < s["balance"]                    # the day's reference is equity, not the untouched balance
+    w.update_prices({c: 102.0 for c in coins})                               # another −$120 today: 0.24% of the day's equity, still ok
+    assert asyncio.run(composite.tick(now + 180))["assess"]["action"] == "ok"
+
+
+def test_the_wide_floor_shadow_takes_the_same_legs_and_keeps_them_when_the_book_flattens(book):
+    w, prices = book
+    now = time.time()
+    asyncio.run(composite.tick(now))
+    coins = ["ZECUSDT", "TAOUSDT", "NEARUSDT", "SOLUSDT"]
+    for c in coins:
+        prices[c] = 100.0
+    assert len(asyncio.run(composite.mirror_reversal([(c, "short") for c in coins], {}, now))) == 4
+    sw = composite._wallet(composite.SHADOW)
+    assert sw is not w and sw.label == "composite_wide" and sw.tenant is not None      # its own ledger; no alerts, no coin lock, no runner
+    assert len(sw.get_portfolio()["open_trades"]) == 4 and all(t["strategy"] == "composite_wide" for t in sw.get_portfolio()["open_trades"])
+    for x in (w, sw):
+        x.update_prices({c: 102.6 for c in coins})                           # −$520: past the book's 1%, inside the shadow's 2%
+    prices.update({c: 102.6 for c in coins})
+    out = asyncio.run(composite.tick(now + 60))
+    assert len(out["acted"]["flattened"]) == 4 and w.get_portfolio()["open_trades"] == []
+    assert out["shadow"]["assess"]["action"] == "ok" and len(sw.get_portfolio()["open_trades"]) == 4
+    for x in (w, sw):
+        x.update_prices({c: 105.2 for c in coins})                           # −$1,040 ≥ 2%: the shadow halts; ≥ 2.5% it flattens
+    prices.update({c: 105.2 for c in coins})
+    assert asyncio.run(composite.tick(now + 120))["shadow"]["assess"]["action"] == "halt"
+    for x in (w, sw):
+        x.update_prices({c: 106.5 for c in coins})
+    prices.update({c: 106.5 for c in coins})
+    assert len(asyncio.run(composite.tick(now + 180))["shadow"]["acted"]["flattened"]) == 4
+    s = composite.status()
+    pair = s["shadow"]
+    assert pair["flatten_daily_pct"] == 2.5 and pair["verdict"]["status"] == "collecting"
+    assert pair["live"]["legs"] == pair["wide"]["legs"] == 4 and pair["live"]["floor_exits"] == pair["wide"]["floor_exits"] == 4
+    assert pair["wide"]["net"] < pair["live"]["net"] < 0                     # here the wide floor only lost more
+    wide = composite.status(composite.SHADOW)
+    assert wide["rules"]["flatten_daily_pct"] == 2.5 and wide["closed_n"] == 4 and wide["shadow"] is None
+    assert s["rules"]["flatten_daily_pct"] == 1.0

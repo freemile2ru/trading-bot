@@ -14,7 +14,7 @@ The book takes every short those sources open, nothing else, each at the same ri
                 never more than GROSS_CAP_PCT, MAX_LEGS legs at once, one per symbol
   exit          the source's disaster stop, the ATR trail once the leg is 1% up (1 daily ATR from the best price), and a
                 HOLD_H cap — the prop book's exit, which beat the lane's hold_check on the same picks
-  floors        today's loss (realised and floating, against the start-of-day balance) halts new legs at
+  floors        today's loss (realised and floating, against the start-of-day EQUITY) halts new legs at
                 HALT_DAILY_PCT and flattens everything at FLATTEN_DAILY_PCT (= the user's 1%); a static drawdown from the
                 starting balance halts at HALT_DD_PCT and flattens, then stops the book, at FLATTEN_DD_PCT (= 5%)
   verdict       pre-registered: after VERDICT_LEGS legs and VERDICT_DAYS calendar days, promote when the mean $/calendar
@@ -22,9 +22,25 @@ The book takes every short those sources open, nothing else, each at the same ri
                 RETIRE_LEGS legs with nothing to show. Local only until then.
 Every leg stamps its source and the source's trade so the exits can be paired later. Nothing here is a new signal: the
 book is the programme's record, filtered to what has worked, sized and floored as one account.
+
+2026-11-22, the first 20 legs (the user: "yeah do all"). The daily floor, not the legs' stops, was closing the book: four
+or five legs at $500 of stop risk each sit under a $500 daily floor, and they are all alt shorts. Nine of the 20 legs
+left on the floor, none at its own stop; held to the stop or 72h instead, the four of 11-19 made +$1,059 against −$582
+(hours before the crash), the five of 11-22 were about the same. Two changes and a measurement:
+  the day       is measured from the start-of-day EQUITY (was the balance): an open loss carried over midnight was
+                counted as today's, and on 11-22 the book halted on the tick the day rolled, $498 down before it began.
+                What this gives up: the same legs can now lose 1% on each of two days; the 5% drawdown floor bounds it.
+  the shadow    SHADOW ("composite_wide"): the same offers into a second $50k paper wallet whose daily floor halts at
+                2% and flattens at 2.5%; everything else identical. Owner only, outside the capital plan, the switches
+                and the per-coin room — it is a measurement, not a book. Pre-registered: when the shadow has
+                VERDICT_LEGS legs, the wide floor is adopted if its net since its start beats the live book's over the
+                same window and its equity never went past the 5% drawdown floor; otherwise the 1% floor stays.
+  the controls  the book joins experiments/control.py, so "held instead" is recorded per leg.
+The state field is still called sod_balance (the page and the stored state read it); it holds equity from this date.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import math
 import os
@@ -49,7 +65,7 @@ LEVERAGE = int(os.getenv("COMPOSITE_LEVERAGE", "5"))
 HOLD_H = float(os.getenv("COMPOSITE_HOLD_H", "72"))
 TRAIL_ATR = float(os.getenv("COMPOSITE_TRAIL_ATR", "1.0"))
 LOCK_ARM_PCT = 0.01
-HALT_DAILY_PCT, FLATTEN_DAILY_PCT = 0.75, 1.0        # of the start-of-day balance
+HALT_DAILY_PCT, FLATTEN_DAILY_PCT = 0.75, 1.0        # of the start-of-day equity
 HALT_DD_PCT, FLATTEN_DD_PCT = 4.0, 5.0               # of the starting balance, static
 SIDES = ("short",)
 SOURCES = {"reversal": "auto:reversal", "weekly": "auto:weekly", "factor": "auto:factor", "unlocks": "auto:unlocks",
@@ -61,6 +77,10 @@ FRESH_S = 30 * 60                                    # an offer older than this 
 LOG_KEEP = 300
 STATE_KEY = kv.key("composite", "state")
 LOG_KEY = kv.key("composite", "log")
+SHADOW = "composite_wide"                            # the same offers under a wider daily floor (2026-11-22), paper beside the book
+SHADOW_ON = os.getenv("COMPOSITE_SHADOW", "true").lower() in ("1", "true", "yes")
+DAILY_FLOORS = {BOOK: (HALT_DAILY_PCT, FLATTEN_DAILY_PCT), SHADOW: (2.0, 2.5)}     # halt, flatten — % of the start-of-day equity
+_shadow_wallets: dict = {}
 
 
 def _ts(s) -> float:
@@ -78,13 +98,31 @@ def day_key(now: float) -> str:
     return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
 
 
-def _wallet():
-    return books.WALLETS[BOOK]
+def _wallet(book: str = BOOK):
+    if book == BOOK:
+        return books.WALLETS[BOOK]
+    path = books.WALLETS[BOOK].path                                    # beside the book's own ledger
+    if path not in _shadow_wallets:
+        from trading.paper_trader import PaperWallet
+        # tenant=SHADOW: not the owner's news — no trade alerts, no coin lock on its stop-outs, nothing to the subscribers' runner
+        _shadow_wallets[path] = PaperWallet(path, label=SHADOW, initial_balance=SIZE, history_cap=3000, min_snapshot_seconds=120, tenant=SHADOW)
+    return _shadow_wallets[path]
 
 
-def _log(entry: dict) -> None:
-    rows = (kv.get_sync(LOG_KEY) or []) + [entry]
-    kv.set_sync(LOG_KEY, rows[-LOG_KEEP:])
+def _keys(book: str = BOOK) -> tuple[str, str]:
+    return (STATE_KEY, LOG_KEY) if book == BOOK else (kv.key(book, "state"), kv.key(book, "log"))
+
+
+def shadow_on() -> bool:
+    """The wide-floor shadow runs beside the owner's book only: a subscriber's composite is their own account."""
+    from tenancy import context
+    return SHADOW_ON and context.is_owner()
+
+
+def _log(entry: dict, book: str = BOOK) -> None:
+    key = _keys(book)[1]
+    rows = (kv.get_sync(key) or []) + [entry]
+    kv.set_sync(key, rows[-LOG_KEEP:])
 
 
 def _fresh(now: float) -> dict:
@@ -92,16 +130,17 @@ def _fresh(now: float) -> dict:
             "halts": 0, "flattens": 0, "min_equity": None, "max_equity": None, "stopped": None}
 
 
-def _state(now: float | None = None) -> dict:
-    st = kv.get_sync(STATE_KEY)
+def _state(now: float | None = None, book: str = BOOK) -> dict:
+    key = _keys(book)[0]
+    st = kv.get_sync(key)
     if not st:
         st = _fresh(now or time.time())
-        kv.set_sync(STATE_KEY, st)
+        kv.set_sync(key, st)
     return st
 
 
-def _save(st: dict) -> None:
-    kv.set_sync(STATE_KEY, st)
+def _save(st: dict, book: str = BOOK) -> None:
+    kv.set_sync(_keys(book)[0], st)
 
 
 def ledger(w, st: dict) -> dict:
@@ -118,15 +157,17 @@ def funding(led: dict) -> bool:
 
 # ── The floors ─────────────────────────────────────────────────────────────────
 
-def floors(sod_balance: float) -> dict[str, float]:
-    return {"halt_daily": sod_balance * (1 - HALT_DAILY_PCT / 100), "flatten_daily": sod_balance * (1 - FLATTEN_DAILY_PCT / 100),
+def floors(sod_balance: float, book: str = BOOK) -> dict[str, float]:
+    halt, flat = DAILY_FLOORS[book]
+    return {"halt_daily": sod_balance * (1 - halt / 100), "flatten_daily": sod_balance * (1 - flat / 100),
             "halt_dd": SIZE * (1 - HALT_DD_PCT / 100), "flatten_dd": SIZE * (1 - FLATTEN_DD_PCT / 100)}
 
 
-def assess(equity: float, sod_balance: float) -> dict:
+def assess(equity: float, sod_balance: float, book: str = BOOK) -> dict:
     """Where the book stands against its four floors: ok / halt / flatten, today's loss and the drawdown in % and in
-    % of the limit used, and the dollars of room left."""
-    f = floors(sod_balance)
+    % of the limit used, and the dollars of room left. `sod_balance` is the start-of-day equity."""
+    HALT_DAILY_PCT, FLATTEN_DAILY_PCT = DAILY_FLOORS[book]
+    f = floors(sod_balance, book)
     daily_loss_pct = max(0.0, (sod_balance - equity) / sod_balance * 100) if sod_balance else 0.0
     dd_pct = max(0.0, (SIZE - equity) / SIZE * 100)
     if equity <= f["flatten_daily"] or equity <= f["flatten_dd"]:
@@ -185,25 +226,52 @@ def can_enter(st: dict, led: dict, a: dict, source: str, symbol: str, direction:
 
 async def offer(source: str, symbol: str, direction: str, px: float, stop_px: float, why: str, extra: dict | None = None,
                 now: float | None = None) -> dict | None:
-    """A source opened (or picked) a leg: take it the book's way, or write down why not."""
+    """A source opened (or picked) a leg: take it the book's way, or write down why not. The wide-floor shadow is
+    offered the same leg and decides for itself; what the book did is what is returned."""
     now = now or time.time()
     if not (books.ENABLED and book_switches.enabled(BOOK)):
         return None
     if extra and extra.get("offered_at") and now - extra["offered_at"] > FRESH_S:
         return None
-    w = _wallet()
-    st = _state(now)
+    t = await _take(BOOK, source, symbol, direction, px, stop_px, why, extra, now)
+    if shadow_on():
+        try:
+            await _take(SHADOW, source, symbol, direction, px, stop_px, why, extra, now)
+        except Exception as e:
+            logger.warning("Composite shadow %s %s failed: %s", symbol, direction, e)
+    return t
+
+
+async def _take(book: str, source: str, symbol: str, direction: str, px: float, stop_px: float, why: str, extra: dict | None,
+                now: float) -> dict | None:
+    log = functools.partial(_log, book=book)
+    w = _wallet(book)
+    st = _state(now, book)
     led = ledger(w, st)
-    a = assess(led["equity"], st.get("sod_balance") or led["balance"])
+    a = assess(led["equity"], st.get("sod_balance") or led["equity"], book)
     refused = can_enter(st, led, a, source, symbol, direction)
     if refused:
         if direction in SIDES:                                       # the longs are not the book's business; no need to log each
-            _log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": refused})
+            log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": refused})
         return None
+    if direction == "short":
+        from trading import short_gate                               # the short gate (2026-11-20): no short while BTC rises, whatever the source
+        gated = await short_gate.shorts_off(now)
+        if gated:
+            if source == "copy_stocks" and book == BOOK:             # the other sources write their own refusals down; the copies are gated only here
+                await short_gate.refuse(BOOK, symbol, now, px, gated)
+            log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": gated})
+            return None
     sz = size(led["equity"], px, stop_px, led["gross"])
     if sz["notional"] < 10:
-        _log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": f"size under $10 ({sz['bound']})"})
+        log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": f"size under $10 ({sz['bound']})"})
         return None
+    if direction == "short" and source != "copy_stocks" and book == BOOK:   # the shared short heat (2026-11-23); the shadow is a measurement, not capped
+        from trading import short_heat
+        hot = short_heat.room(BOOK, symbol, sz["risk_usd"], now)
+        if hot:
+            log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": hot})
+            return None
     s = 1 if direction == "long" else -1
     atr = None
     try:
@@ -214,17 +282,17 @@ async def offer(source: str, symbol: str, direction: str, px: float, stop_px: fl
     t = w.open_trade(symbol=symbol, direction=direction, entry_price=px, stop_loss=stop_px, take_profit_1=px * (1 + s * 0.9), take_profit_2=px * (1 + s * 0.95),
                      notional_usd=sz["notional"], leverage=LEVERAGE, timeframe="1d", oracle_confidence=0, oracle_reasoning=why[:200],
                      hold_duration=f"the ATR trail, {HOLD_H:g}h cap",
-                     extra={"strategy": BOOK, "source": source, "source_book": SOURCES[source], "exit_policy": "manual_lock", "lock_arm_pct": LOCK_ARM_PCT,
+                     extra={"strategy": book, "source": source, "source_book": SOURCES[source], "exit_policy": "manual_lock", "lock_arm_pct": LOCK_ARM_PCT,
                             "lock_trail_atr": TRAIL_ATR, "atr_pct": atr, "shadows": False, "claude_verdict": "skipped", "entry_type": "market",
                             "risk_pct": RISK_PCT, "sizing_cap": {"bound": sz["bound"], "wanted_notional": sz["wanted"], "notional_cap_pct": NOTIONAL_CAP_PCT},
                             "equity_at_entry": led["equity"], "day": day_key(now), **(extra or {})})
     if t.get("error"):
-        _log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": t["error"][:120]})
+        log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": t["error"][:120]})
         return None
     w.annotate(t["id"], expires_at=now + HOLD_H * 3600)
-    _log({"ts": now, "event": "opened", "source": source, "symbol": symbol, "direction": direction, "notional": sz["notional"], "risk_usd": sz["risk_usd"],
+    log({"ts": now, "event": "opened", "source": source, "symbol": symbol, "direction": direction, "notional": sz["notional"], "risk_usd": sz["risk_usd"],
           "bound": sz["bound"], "stop": stop_px, "equity": led["equity"]})
-    logger.info("Composite %s %s from %s: $%.0f at %.4g, stop %.4g (%s)", direction, symbol, source, sz["notional"], px, stop_px, sz["bound"] or "risk-sized")
+    logger.info("%s %s %s from %s: $%.0f at %.4g, stop %.4g (%s)", book, direction, symbol, source, sz["notional"], px, stop_px, sz["bound"] or "risk-sized")
     return t
 
 
@@ -257,8 +325,8 @@ async def mirror(source: str, t: dict, now: float | None = None) -> dict | None:
 
 # ── The clock ──────────────────────────────────────────────────────────────────
 
-async def flatten(reason: str, now: float) -> list[dict]:
-    w = _wallet()
+async def flatten(reason: str, now: float, book: str = BOOK) -> list[dict]:
+    w = _wallet(book)
     out = []
     for t in w.get_portfolio()["open_trades"]:
         price = await monitor.live_price(t["symbol"]) or t.get("current_price") or t["entry_price"]
@@ -269,35 +337,49 @@ async def flatten(reason: str, now: float) -> list[dict]:
 
 
 async def tick(now: float | None = None) -> dict:
-    """Every minute: roll the day, read the book against its floors, act."""
+    """Every minute: roll the day, read the book against its floors, act — then the same for the wide-floor shadow,
+    whose stops, trail and cap are monitored here (the book's own wallet is in experiments/books.monitor_all)."""
     now = now or time.time()
     if not books.ENABLED:
         return {}
-    w = _wallet()
-    st = _state(now)
+    out = await _tick(BOOK, now)
+    if shadow_on():
+        try:
+            await monitor.run(_wallet(SHADOW))
+            out["shadow"] = await _tick(SHADOW, now)
+        except Exception as e:
+            logger.warning("Composite shadow tick failed: %s", e)
+    return out
+
+
+async def _tick(book: str, now: float) -> dict:
+    log = functools.partial(_log, book=book)
+    w = _wallet(book)
+    st = _state(now, book)
     led = ledger(w, st)
     today = day_key(now)
     if st.get("day") != today or st.get("sod_balance") is None:
-        st["day"], st["sod_balance"], st["halted_day"], st["halt_why"] = today, led["balance"], None, None
-        _log({"ts": now, "event": "day", "sod_balance": led["balance"]})
-    a = assess(led["equity"], st["sod_balance"])
+        # The day starts from equity (2026-11-22): an open loss carried over midnight is yesterday's, not today's.
+        st["day"], st["sod_balance"], st["halted_day"], st["halt_why"] = today, led["equity"], None, None
+        log({"ts": now, "event": "day", "sod_balance": led["equity"]})
+    a = assess(led["equity"], st["sod_balance"], book)
     st["min_equity"] = min(st.get("min_equity") or led["equity"], led["equity"])
     st["max_equity"] = max(st.get("max_equity") or led["equity"], led["equity"])
     acted = None
     if st["phase"] == "running" and not funding(led):
         if a["action"] == "flatten" and led["open"]:
-            closed = await flatten(a["why"], now)
+            closed = await flatten(a["why"], now, book)
             st["flattens"] = st.get("flattens", 0) + 1
             acted = {"flattened": closed, "why": a["why"]}
-            _log({"ts": now, "event": "flatten", "why": a["why"], "closed": closed, "equity": led["equity"]})
+            log({"ts": now, "event": "flatten", "why": a["why"], "closed": closed, "equity": led["equity"]})
         if a["action"] in ("halt", "flatten") and st.get("halted_day") != today:
             st["halted_day"], st["halt_why"] = today, a["why"]
             st["halts"] = st.get("halts", 0) + 1
-            _log({"ts": now, "event": "halt", "why": a["why"], "equity": led["equity"]})
+            log({"ts": now, "event": "halt", "why": a["why"], "equity": led["equity"]})
         if led["equity"] <= a["floors"]["flatten_dd"]:
             st["phase"], st["stopped"] = "stopped", {"ts": now, "why": f"drawdown {a['dd_pct']:.2f}% ≥ {FLATTEN_DD_PCT}%", "equity": led["equity"]}
-            _log({"ts": now, "event": "stopped", "why": f"{FLATTEN_DD_PCT}% drawdown — the book stops until it is reset", "equity": led["equity"]})
-    _save(st)
+            log({"ts": now, "event": "stopped", "why": f"{FLATTEN_DD_PCT}% drawdown — the book stops until it is reset", "equity": led["equity"]})
+    _save(st, book)
     return {"assess": a, "equity": led["equity"], "acted": acted, "phase": st["phase"]}
 
 
@@ -308,6 +390,10 @@ async def reset(note: str = "reset") -> dict:
     st = _fresh(now)
     _save(st)
     _log({"ts": now, "event": "reset", "note": note, "closed": closed})
+    if shadow_on():                                                  # the pair restarts together
+        shadow_closed = await flatten(note, now, SHADOW)
+        _save(_fresh(now), SHADOW)
+        _log({"ts": now, "event": "reset", "note": note, "closed": shadow_closed}, SHADOW)
     return st
 
 
@@ -347,13 +433,48 @@ def verdict(closed: list[dict], daily: dict, st: dict) -> dict:
             "legs": n, "days": daily["cal_days"]}
 
 
-def status() -> dict:
+def shadow_pair() -> dict | None:
+    """The wide-floor shadow beside the book, both counted from the shadow's start: legs opened since, their net, and
+    how often each floor acted. The pre-registered read is in the module docstring."""
+    if not shadow_on():
+        return None
     now = time.time()
-    w = _wallet()
-    st = _state(now)
+    sst = kv.get_sync(_keys(SHADOW)[0])
+    if not sst:
+        return None
+    since = sst["started_at"]
+    halt, flat = DAILY_FLOORS[SHADOW]
+    rows = {}
+    for book in (BOOK, SHADOW):
+        st = _state(now, book)
+        led = ledger(_wallet(book), st)
+        closed = [t for t in led["closed"] if _ts(t.get("opened_at")) >= since]
+        opened = [t for t in led["open"] if _ts(t.get("opened_at")) >= since]
+        net = sum(t.get("pnl_usd") or 0 for t in closed) + sum(t.get("pnl_usd") or 0 for t in opened)
+        log = [e for e in (kv.get_sync(_keys(book)[1]) or []) if e.get("ts", 0) >= since]
+        rows[book] = {"legs": len(closed), "open": len(opened), "net": round(net, 2), "wins": sum(1 for t in closed if (t.get("pnl_usd") or 0) > 0),
+                      "floor_exits": sum(1 for t in closed if str(t.get("close_reason") or "").startswith("composite: ")),
+                      "flattens": sum(1 for e in log if e.get("event") == "flatten"), "halts": sum(1 for e in log if e.get("event") == "halt"),
+                      "equity": led["equity"], "min_equity": st.get("min_equity") if book == SHADOW else None}
+    wide = rows[SHADOW]
+    inside = (wide["min_equity"] or SIZE) > SIZE * (1 - FLATTEN_DD_PCT / 100)
+    if wide["legs"] < VERDICT_LEGS:
+        v = {"status": "collecting", "note": f"{wide['legs']}/{VERDICT_LEGS} legs on the wide floor — no read before that"}
+    elif wide["net"] > rows[BOOK]["net"] and inside:
+        v = {"status": "adopt", "note": f"the wide floor made ${wide['net'] - rows[BOOK]['net']:+,.0f} more over the same window, inside the {FLATTEN_DD_PCT:g}% drawdown: the case for {flat:g}%"}
+    else:
+        v = {"status": "keep", "note": f"the wide floor made ${wide['net'] - rows[BOOK]['net']:+,.0f} against the book{'' if inside else ' and went past the drawdown floor'}: the {FLATTEN_DAILY_PCT:g}% floor stays"}
+    return {"book": SHADOW, "since": since, "days": round((now - since) / 86400, 1), "halt_daily_pct": halt, "flatten_daily_pct": flat,
+            "live": rows[BOOK], "wide": wide, "verdict": v}
+
+
+def status(book: str = BOOK) -> dict:
+    now = time.time()
+    w = _wallet(book)
+    st = _state(now, book)
     led = ledger(w, st)
-    sod = st.get("sod_balance") or led["balance"]
-    a = assess(led["equity"], sod)
+    sod = st.get("sod_balance") or led["equity"]
+    a = assess(led["equity"], sod, book)
     closed = led["closed"]
     daily = _daily(closed, st["started_at"], now)
     by_source = {}
@@ -365,7 +486,7 @@ def status() -> dict:
                           "book": SOURCES[src]}
     today_pnl = round(led["equity"] - sod, 2)
     return {
-        "label": LABEL, "size": SIZE, "phase": "funding" if funding(led) else st["phase"], "started_at": st["started_at"], "days": round((now - st["started_at"]) / 86400, 1),
+        "label": LABEL if book == BOOK else f"{LABEL} — the wide daily floor (shadow)", "book": book, "shadow": shadow_pair() if book == BOOK else None, "size": SIZE, "phase": "funding" if funding(led) else st["phase"], "started_at": st["started_at"], "days": round((now - st["started_at"]) / 86400, 1),
         "balance": led["balance"], "equity": led["equity"], "open_pnl": led["open_pnl"], "sod_balance": sod, "today": today_pnl,
         "min_equity": st.get("min_equity"), "max_equity": st.get("max_equity"), "stopped": st.get("stopped"),
         "assess": a, "halted_day": st.get("halted_day"), "halt_why": st.get("halt_why"), "halts": st.get("halts", 0), "flattens": st.get("flattens", 0),
@@ -373,7 +494,7 @@ def status() -> dict:
                    "progress_pct": round(100 * daily["per_cal_day"] / TARGET_USD_DAY[0], 1) if daily["per_cal_day"] > 0 else 0.0},
         "daily": daily, "verdict": verdict(closed, daily, st),
         "rules": {"risk_pct": RISK_PCT, "notional_cap_pct": NOTIONAL_CAP_PCT, "gross_cap_pct": GROSS_CAP_PCT, "max_legs": MAX_LEGS, "leverage": LEVERAGE,
-                  "hold_h": HOLD_H, "trail_atr": TRAIL_ATR, "halt_daily_pct": HALT_DAILY_PCT, "flatten_daily_pct": FLATTEN_DAILY_PCT,
+                  "hold_h": HOLD_H, "trail_atr": TRAIL_ATR, "halt_daily_pct": DAILY_FLOORS[book][0], "flatten_daily_pct": DAILY_FLOORS[book][1],
                   "halt_dd_pct": HALT_DD_PCT, "flatten_dd_pct": FLATTEN_DD_PCT, "sides": list(SIDES), "sources": SOURCES,
                   "verdict": {"legs": VERDICT_LEGS, "days": VERDICT_DAYS, "promote_usd_day": PROMOTE_USD_DAY, "retire_legs": RETIRE_LEGS},
                   "risk_usd": round(SIZE * RISK_PCT / 100, 2), "notional_cap_usd": round(SIZE * NOTIONAL_CAP_PCT / 100, 2)},
@@ -384,7 +505,7 @@ def status() -> dict:
         "by_source": by_source,
         "recent": [{"symbol": t["symbol"], "direction": t["direction"], "source": t.get("source"), "pnl_usd": t.get("pnl_usd"), "risk_usd": t.get("risk_usd"),
                     "close_reason": t.get("close_reason"), "closed_at": t.get("closed_at")} for t in closed[-15:]][::-1],
-        "log": (kv.get_sync(LOG_KEY) or [])[-60:][::-1],
+        "log": (kv.get_sync(_keys(book)[1]) or [])[-60:][::-1],
     }
 
 

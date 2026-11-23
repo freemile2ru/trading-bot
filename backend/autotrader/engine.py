@@ -32,7 +32,7 @@ from oracle.claude_oracle import synthesize_trade
 from scanner import bus, escalation
 from trading import exits, monitor, sides
 from storage.db import SWING_DB
-from trading import book_switches, coin_lock, guards, regime
+from trading import book_switches, coin_lock, guards, regime, short_gate
 from experiments import books as experiment_books
 from trading.paper_trader import PaperWallet, main_wallet
 from live import swing as live_swing
@@ -515,6 +515,9 @@ async def _enter(
     if direction == "long" and sides.longs_off("auto:ta"):                                          # the side switch (2026-11-17)
         logger.info("Auto-entry long %s skipped — %s", scan["symbol"], await sides.refuse("auto:ta", scan["symbol"], time.time(), price))
         return None
+    if direction == "short" and (gated := await short_gate.shorts_off()):                           # the short gate (2026-11-20)
+        logger.info("Auto-entry short %s skipped — %s", scan["symbol"], await short_gate.refuse("auto:ta", scan["symbol"], time.time(), price, gated))
+        return None
     lane_mult, lane_why = await _lane_mult("ta", scan["symbol"], direction)
     size = strategy.position_size_pct(levels["sl_pct"], _gross_pct()) * guards.risk_mult(_v().name) * lane_mult
     if size < 1.0:
@@ -864,6 +867,8 @@ async def _decide(
         return {**state, "status": "watching", "direction": None, "reasons": bias_reasons,
                 "armed_at": None}
     blocked = strategy.regime_block(direction, await btc_vol_pct())
+    if not blocked and direction == "short":
+        blocked = await short_gate.shorts_off()                                                      # the short gate (2026-11-20)
     if blocked:
         return {**state, "status": "watching", "direction": None, "armed_at": None,
                 "reasons": bias_reasons + [blocked]}
@@ -984,6 +989,9 @@ async def _daily_minimum(by_symbol: dict[str, dict], held: set[str], orders: dic
     lv = strategy.build_levels(direction, price, scan, fast)
     if direction == "long" and sides.longs_off("auto:ta"):                                          # the side switch (2026-11-17)
         note(f"long {scan['symbol']} skipped: {await sides.refuse('auto:ta', scan['symbol'], now, price)}")
+        return None
+    if direction == "short" and (gated := await short_gate.shorts_off(now)):                        # the short gate (2026-11-20)
+        note(f"short {scan['symbol']} skipped: {await short_gate.refuse('auto:ta', scan['symbol'], now, price, gated)}")
         return None
     lane_mult, lane_why = await _lane_mult("ta", scan["symbol"], direction)
     size = strategy.position_size_pct(lv["sl_pct"], _gross_pct()) * guards.risk_mult(_v().name) * DAILY_MIN_RISK_X * lane_mult
@@ -1126,6 +1134,9 @@ async def _open_mirror_leg(w: PaperWallet, symbol: str, direction: str, stop_pct
         if direction == "long" and sides.longs_off(f"auto:{lane}"):                                    # the side switch (2026-11-17)
             logger.info("%s leg long %s skipped: %s", lane, symbol, await sides.refuse(f"auto:{lane}", symbol, time.time(), price))
             return None
+        if direction == "short" and (gated := await short_gate.shorts_off()):                          # the short gate (2026-11-20)
+            logger.info("%s leg short %s skipped: %s", lane, symbol, await short_gate.refuse(f"auto:{lane}", symbol, time.time(), price, gated))
+            return None
         if direction == "long":
             from experiments import entry_cells                                                      # the live long gate (2026-11-14)
             gated = await entry_cells.gate_long(f"auto:{lane}", symbol, time.time(), price)
@@ -1159,6 +1170,12 @@ async def _open_mirror_leg(w: PaperWallet, symbol: str, direction: str, stop_pct
                 logger.info("%s leg %s %s skipped: %s", lane, direction, symbol, room["why"])
                 return None
             notional, coin_cap = room["notional"], room["why"]
+        if direction == "short":                                  # the shared short heat (2026-11-23): one limit across the books on the same shorts
+            from trading import short_heat
+            hot = await asyncio.to_thread(short_heat.room, "auto", symbol, notional * stop_pct / 100)
+            if hot:
+                logger.info("%s leg short %s skipped: %s", lane, symbol, hot)
+                return None
     if "atr_pct" not in extra:                                            # the ATR-trail shadows need the coin's daily ATR (2026-11-16)
         try:
             from autotrader import sizing
@@ -1412,6 +1429,13 @@ async def _reversal_lane(scans: list[dict]) -> None:
         return
     await kv.set(slot_key, {"bucket": bucket, "at": now, "n": len(scores)}, 5 * 3600)
     picks = reversal.picks(scores, REVERSAL_K, REVERSAL_SIDES)
+    gated = await short_gate.shorts_off(now)             # the short gate (2026-11-20): while BTC rises, the slot's shorts are written down, not taken —
+    if gated:                                             # here, before the mirrors (prop, composite, the index leg) see the picks
+        for sym, direction in picks:
+            if direction == "short":
+                await short_gate.refuse("auto:reversal", sym, now, await monitor.live_price(sym), gated)
+        logger.info("Autotrader reversal lane: %d short picks refused — %s", sum(1 for _, d in picks if d == "short"), gated)
+        picks = [(sym, d) for sym, d in picks if d != "short"]
     try:
         from experiments import prop                      # the same picks under Propr's rules, on the prop book's own ledger
         await prop.mirror_reversal(picks, scores, now)
@@ -1486,6 +1510,9 @@ async def _lanes_report() -> dict:
         l["enabled"] = on.get(l["lane"], True)
     try:
         rep["sides"] = await asyncio.to_thread(sides.report)                                          # the side switch (2026-11-17)
+        from trading import short_heat
+        rep["short_heat"] = await asyncio.to_thread(short_heat.report)                                # the shared short heat (2026-11-23)
+        rep["short_gate"] = await short_gate.report()                                                 # the short gate (2026-11-20)
         from experiments import reversal_index
         rep["index_leg"] = await asyncio.to_thread(reversal_index.audit)                              # the index leg beside the coin legs (2026-11-17)
     except Exception as e:

@@ -166,6 +166,13 @@ BOOKS = [
                     "no new legs at 0.75% down on the day and flat at 1%, flat and stopped at a 5% drawdown. Verdict at 40 legs and "
                     "20 days: ≥ $150 a calendar day with t ≥ 2 promotes it. Local only until then.",
      "off_means": "No new legs; open ones run to their stop, trail or cap; the floors keep ticking."},
+    {"name": "trend_long", "label": "Trend · long BTC & ETH above the 50-day mean", "kind": "experiment",
+     "description": "The supported direction switch (2026-11-23): long BTC and ETH perps while each one's last daily close is above its "
+                    "50-day mean, flat otherwise; each half of the book sized to 2% daily volatility, at most 2×; a 15% disaster stop. "
+                    "On seven years of daily data after fees and funding the long leg of this rule made +44%/yr (BTC) and +41%/yr (ETH) "
+                    "in 2020-23 and +25% / +32% in 2024-26; no short leg of any trend rule passed (research/trend_switch_lab.py). "
+                    "Verdict after 180 days and 8 closed trades: net positive keeps it; retired at a 25% drawdown. Local only until then.",
+     "off_means": "No new longs; an open one still closes on a daily close under its mean or at its stop."},
     {"name": "fade24", "label": "Fade the scanner (24h vs BTC)", "kind": "experiment",
      "description": "Trades AGAINST strong scanner conviction (|conviction| ≥ 0.30) for 24h, hedged with an opposite "
                     "BTC position. Since 2026-10-24: conviction has pointed the wrong way for weeks (IC −0.26 at 24h); "
@@ -254,7 +261,7 @@ def unavailable(name: str) -> str | None:
     """Why a book can't be switched at all (not promoted to this instance, or turned off in .env), or None."""
     if not promoted(name):
         return NOT_PROMOTED
-    if name in ("auto_rules", "signals_claude", "signals_rules", "claude_swing", "hold72", "carry", "fade24", "weekly_rs", "events", "cascade", "carry_q", "unlocks", "vol_premium", "burst_up", "burst_dip", "burst_down", "burst_rip", "copy_trading", "copy_stocks", "copy_futures", "multi_factor", "auction", "prop", "reversal_index", "composite") or name.startswith("copy_"):
+    if name in ("auto_rules", "signals_claude", "signals_rules", "claude_swing", "hold72", "carry", "fade24", "weekly_rs", "events", "cascade", "carry_q", "unlocks", "vol_premium", "burst_up", "burst_dip", "burst_down", "burst_rip", "copy_trading", "copy_stocks", "copy_futures", "multi_factor", "auction", "prop", "reversal_index", "composite", "trend_long") or name.startswith("copy_"):
         from experiments import books
         if not books.ENABLED:
             return "EXPERIMENTS_ENABLED=false in .env"

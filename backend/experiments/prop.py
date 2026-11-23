@@ -158,6 +158,12 @@ async def _enter(source: str, symbol: str, direction: str, px: float, stop: floa
     if notional < 10:
         _log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": "size under $10"})
         return None
+    if direction == "short" and source == "reversal":               # the shared short heat (2026-11-23): the lane's shorts, one limit across the books
+        from trading import short_heat
+        hot = short_heat.room(BOOK, symbol, notional * abs(stop - px) / px, now)
+        if hot:
+            _log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": hot})
+            return None
     s = 1 if direction == "long" else -1
     tp = target if target else px * (1 + s * 0.9)
     trail: dict = {}

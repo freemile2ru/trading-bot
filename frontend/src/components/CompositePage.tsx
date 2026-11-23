@@ -114,7 +114,7 @@ export function CompositePage() {
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div><div className="text-[10px] uppercase tracking-wider text-gray-500">Equity</div><div className="text-lg font-semibold text-white">{fmtUsd(d.equity, 0)}</div><div className={clsx('text-xs', pnl >= 0 ? 'text-emerald-300' : 'text-red-300')}>{fmtUsdSigned(pnl, 0)} since the start</div></div>
-          <div><div className="text-[10px] uppercase tracking-wider text-gray-500">Today</div><div className={clsx('text-lg font-semibold', d.today >= 0 ? 'text-emerald-300' : 'text-red-300')}>{fmtUsdSigned(d.today, 0)}</div><div className="text-xs text-gray-500">from {fmtUsd(d.sod_balance, 0)} at 00:00 UTC</div></div>
+          <div><div className="text-[10px] uppercase tracking-wider text-gray-500">Today</div><div className={clsx('text-lg font-semibold', d.today >= 0 ? 'text-emerald-300' : 'text-red-300')}>{fmtUsdSigned(d.today, 0)}</div><div className="text-xs text-gray-500">from {fmtUsd(d.sod_balance, 0)} of equity at 00:00 UTC</div></div>
           <div><div className="text-[10px] uppercase tracking-wider text-gray-500">A calendar day</div><div className={clsx('text-lg font-semibold', dy.per_cal_day >= d.target.low ? 'text-emerald-300' : dy.per_cal_day > 0 ? 'text-amber-200' : 'text-red-300')}>{fmtUsdSigned(dy.per_cal_day, 0)}</div><div className="text-xs text-gray-500">{d.target.progress_pct}% of the {fmtUsd(d.target.low, 0)} floor · {dy.cal_days} days</div></div>
           <div><div className="text-[10px] uppercase tracking-wider text-gray-500">Days positive</div><div className="text-lg font-semibold text-white">{dy.pos_days_pct}%</div><div className="text-xs text-gray-500">median day {fmtUsdSigned(dy.median_day, 0)} · t {dy.t ?? '—'}</div></div>
           <div><div className="text-[10px] uppercase tracking-wider text-gray-500">Worst day · drawdown</div><div className="text-lg font-semibold text-red-300">{fmtUsdSigned(dy.worst_day, 0)}</div><div className="text-xs text-gray-500">max DD {fmtUsdSigned(dy.max_dd, 0)} · best {fmtUsdSigned(dy.best_day, 0)}</div></div>
@@ -122,7 +122,7 @@ export function CompositePage() {
         </div>
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">
-          <LimitBar label="Today's loss (realised and floating, against the start-of-day balance)" usedPct={a.daily_used_pct} haltPct={r.halt_daily_pct} flattenPct={r.flatten_daily_pct} room={a.room_today_usd} action={a.action} />
+          <LimitBar label="Today's loss (realised and floating, against the start-of-day equity)" usedPct={a.daily_used_pct} haltPct={r.halt_daily_pct} flattenPct={r.flatten_daily_pct} room={a.room_today_usd} action={a.action} />
           <LimitBar label={`Drawdown from ${fmtUsd(d.size, 0)} (static)`} usedPct={a.dd_used_pct} haltPct={r.halt_dd_pct} flattenPct={r.flatten_dd_pct} room={a.room_total_usd} action={a.action} />
         </div>
         {(d.halted_day || d.stopped) && (
@@ -133,6 +133,36 @@ export function CompositePage() {
           <span className="text-gray-400">{d.verdict.note}</span>
         </div>
       </section>
+
+      {d.shadow && (
+        <section className="card">
+          <h3 className="text-sm font-semibold text-white">The daily floor, tested · {d.shadow.flatten_daily_pct}% beside {r.flatten_daily_pct}%</h3>
+          <p className="mt-1 max-w-3xl text-xs text-gray-400">
+            A second {fmtUsd(d.size, 0)} paper book takes the same legs with a wider daily floor (no new legs at {d.shadow.halt_daily_pct}%, flat at {d.shadow.flatten_daily_pct}%); everything else is the same.
+            Both are counted from the shadow's start, {d.shadow.days} days ago. In the first 20 legs the {r.flatten_daily_pct}% floor closed nine, none at its own stop.
+          </p>
+          <table className="mt-3 w-full text-xs">
+            <thead className="text-left text-[10px] uppercase tracking-wider text-gray-500"><tr><th>Floor</th><th className="text-right">Legs</th><th className="text-right">Open</th><th className="text-right">Won</th><th className="text-right">Closed by the floor</th><th className="text-right">Halts · flattens</th><th className="text-right">Net</th></tr></thead>
+            <tbody>
+              {([[`${r.flatten_daily_pct}% · the book`, d.shadow.live], [`${d.shadow.flatten_daily_pct}% · shadow`, d.shadow.wide]] as const).map(([name, x]) => (
+                <tr key={name} className="border-t border-gray-800/60">
+                  <td className="py-1 text-gray-200">{name}</td>
+                  <td className="text-right text-gray-300">{x.legs}</td>
+                  <td className="text-right text-gray-300">{x.open}</td>
+                  <td className="text-right text-gray-300">{x.legs ? `${Math.round(x.wins / x.legs * 100)}%` : '—'}</td>
+                  <td className="text-right text-gray-300">{x.floor_exits}</td>
+                  <td className="text-right text-gray-300">{x.halts} · {x.flattens}</td>
+                  <td className={clsx('text-right font-medium', x.net >= 0 ? 'text-emerald-300' : 'text-red-300')}>{fmtUsdSigned(x.net, 0)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className={clsx('rounded border px-2 py-0.5', d.shadow.verdict.status === 'adopt' ? 'border-emerald-700 bg-emerald-950/60 text-emerald-200' : d.shadow.verdict.status === 'keep' ? 'border-gray-700 bg-gray-900 text-gray-300' : 'border-blue-800/60 bg-blue-900/40 text-blue-200')}>{d.shadow.verdict.status}</span>
+            <span className="text-gray-400">{d.shadow.verdict.note}</span>
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <h3 className="text-sm font-semibold text-white">Daily P&L</h3>

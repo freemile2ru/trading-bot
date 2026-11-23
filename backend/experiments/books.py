@@ -40,13 +40,14 @@ LABELS = {
     "prop": "Prop · Propr Classic 1-Step $25K",
     "reversal_index": "Reversal · index leg (the signal in the alt index)",
     "composite": "Composite · one book, the short slices with a record",
+    "trend_long": "Trend · long BTC & ETH above the 50-day mean",
     # Copy-trading variants (2026-10-30): the same leaders' board read three other ways, one wallet per market each.
     **{f"copy_{m}_{v}": f"Copy · {ml} · {vl}" for m, ml in (("crypto", "crypto"), ("stocks", "stock perps"), ("futures", "commodity perps"))
        for v, vl in (("wide", "more leaders"), ("fast", "faster traders"), ("late", "late entries, half size"))},
 }
 # Each experiment and what it's compared with (None: judged on its own against the criterion).
 PAIRS = {"auto_rules": "auto", "signals_rules": "signals_claude", "signals_claude": None, "claude_swing": None, "weekly_rs": None, "cascade": None,
-         "copy_trading": None, "copy_stocks": None, "copy_futures": None, "multi_factor": None, "auction": None, "burst_up": None, "burst_dip": None, "burst_down": None, "burst_rip": None, "prop": None, "reversal_index": None, "composite": None,
+         "copy_trading": None, "copy_stocks": None, "copy_futures": None, "multi_factor": None, "auction": None, "burst_up": None, "burst_dip": None, "burst_down": None, "burst_rip": None, "prop": None, "reversal_index": None, "composite": None, "trend_long": None,
          **{f"copy_{m}_{v}": None for m in ("crypto", "stocks", "futures") for v in ("wide", "fast", "late")}}
 
 from tenancy.proxies import TenantWallets as _TenantWallets
@@ -70,11 +71,16 @@ async def monitor_all() -> None:
     from trading import monitor
     if not ENABLED:
         return
-    for name in ("weekly_rs", "cascade", "copy_trading", "copy_stocks", "multi_factor", "auction", "burst_up", "burst_dip", "burst_down", "burst_rip", "prop", "composite"):
+    for name in ("weekly_rs", "cascade", "copy_trading", "copy_stocks", "multi_factor", "auction", "burst_up", "burst_dip", "burst_down", "burst_rip", "prop", "composite", "trend_long"):
         try:
             await monitor.run(WALLETS[name])
         except Exception as e:
             logging.getLogger("experiments").warning("Monitoring %s failed: %s", name, e)
+    try:
+        from experiments import trend_long
+        await trend_long.tick()                     # once a UTC day: long BTC / ETH above the 50-day mean, flat below (2026-11-23)
+    except Exception as e:
+        logging.getLogger("experiments").warning("Trend-long book failed: %s", e)
     try:
         from experiments import reversal_index
         await reversal_index.tick()                 # every minute: marks itself at the index level, follows the reversal lane's slots
@@ -140,6 +146,11 @@ async def monitor_all() -> None:
         await entry_cells.tick()                    # every 15 minutes: the conditions at each entry (long gate, short cells, the reversal long leg)
     except Exception as e:
         logging.getLogger("experiments").warning("Entry cells failed: %s", e)
+    try:
+        from trading import short_gate
+        await short_gate.tick()                     # the shorts the gate refused, scored 24h on (2026-11-20)
+    except Exception as e:
+        logging.getLogger("experiments").warning("Short gate failed: %s", e)
     try:
         from experiments import events
         await events.tick()

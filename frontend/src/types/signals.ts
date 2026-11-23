@@ -279,6 +279,17 @@ export interface AutoSummary extends Omit<Portfolio, 'open_trades' | 'closed_tra
     /** The side switch (2026-11-17): listed books open no long until their refused longs earn the side back. */
     sides?: { rule: string; back_n: number; back_pct: number
               books: Record<string, { longs_off: boolean; record: { n: number; settled: number; mean_pct: number | null; halves_pct: (number | null)[]; wins: number; earned: boolean } }> }
+    /** The shared short heat (trading/short_heat.py, 2026-11-23): open short risk at the stops across auto, prop, composite and the index leg. */
+    short_heat?: { on: boolean; cap_pct: number; cap_usd: number; heat_usd: number; by_book: Record<string, number>; limits_usd: Record<string, number>
+                   skipped: number; recent: { ts: number; book: string; symbol: string; risk_usd: number; heat_usd: number; limit_usd: number }[] }
+    /** The short gate (trading/short_gate.py, 2026-11-20): the directional short books open no short while BTC rises, nor
+     *  (2026-11-23) on a thrust day — breadth_min of the large coins up over 24h. `flip` is the refused names bought instead. */
+    short_gate?: { rule: string; rule_text: string; breadth_min?: number; back_n: number; back_pct: number; evidence: string
+                   now: { open: boolean; rule: string; why: string; cause?: 'trend' | 'thrust' | null; btc_trend?: string | null; btc_7d_pct?: number | null; breadth_24h?: number | null }
+                   record: { refused: number; settled: number; verdict: string; wrong: boolean
+                             last: { n: number; mean_pct?: number; sum_pct?: number; wins?: number; t?: number | null }
+                             flip?: { n: number; mean_pct?: number; sum_pct?: number; wins?: number; t?: number | null }
+                             by_cause?: Record<string, { n: number; mean_pct?: number; sum_pct?: number; wins?: number; t?: number | null }> } }
     /** The reversal signal's index leg (experiments/reversal_index.py, 2026-11-17): paired with the coin legs of each slot, in R. */
     index_leg?: { n: number; verdict_n: number; min_gap_r: number; verdict: string; open: number; stop_pct: number
                   index: { n: number; mean: number | null; t: number | null }; coin: { n: number; mean: number | null; t: number | null }

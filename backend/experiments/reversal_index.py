@@ -188,6 +188,12 @@ async def tick(now: float | None = None) -> dict:
         risk = _risk(ts[0])
         if risk <= 0:
             continue
+        if direction == "short":                                   # the shared short heat (2026-11-23)
+            from trading import short_heat
+            hot = short_heat.room(BOOK, SYMBOL, risk, now)
+            if hot:
+                logger.info("Reversal index leg for slot %s skipped: %s", ep, hot)
+                continue
         s = 1 if direction == "long" else -1
         t = w.open_trade(symbol=SYMBOL, direction=direction, entry_price=lvl, stop_loss=lvl * (1 - s * STOP_PCT / 100),
                          take_profit_1=lvl * (1 + s * 0.5), take_profit_2=lvl * (1 + s * 0.6), notional_usd=round(risk / (STOP_PCT / 100), 2),

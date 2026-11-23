@@ -73,6 +73,9 @@ DESCRIPTIONS = {
                  "lanes, weekly_rs, copy-stocks — as one $50k book at 1% of equity a leg, notional ≤ 25%, the ATR trail + 72h cap, 1%/day "
                  "and 5% drawdown floors. The replay of both ledgers at these rules made $219–$345 a calendar day (worst day −$557/−$665); "
                  "the verdict at 40 legs and 20 days is ≥ $150/day with t ≥ 2.",
+    "trend_long": "Long BTC and ETH while each closes above its 50-day mean, flat otherwise (2026-11-23): the one direction rule the "
+                  "seven-year replay supported — the long leg after fees and funding, +44%/+41% a year chosen on 2020-23 and +25%/+32% "
+                  "judged on 2024-26; no short leg passed. Few trades, so the verdict is 180 days and 8 closed trades, net positive.",
     "reversal_index": "The reversal lane's timing in the alt index instead of the picked coin (2026-11-17): the index shadow's 54 "
                       "episodes had the equal-weight index +0.75% our way (t 2.87) against the traded leg's +0.51%. One ALTIDX leg per slot "
                       "at a coin leg's risk, closed with the slot; paired in R; verdict at 40 episodes.",

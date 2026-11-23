@@ -27,8 +27,24 @@ export interface CompositeDaily {
   t: number | null
 }
 
+/** One side of the floor comparison, counted from the shadow's start. */
+export interface CompositePairSide {
+  legs: number; open: number; net: number; wins: number
+  floor_exits: number; flattens: number; halts: number; equity: number; min_equity: number | null
+}
+
+/** The wide-daily-floor shadow beside the book (2026-11-22): the same offers, halt 2% / flat 2.5%. */
+export interface CompositeShadow {
+  book: string; since: number; days: number
+  halt_daily_pct: number; flatten_daily_pct: number
+  live: CompositePairSide; wide: CompositePairSide
+  verdict: { status: 'collecting' | 'adopt' | 'keep'; note: string }
+}
+
 export interface CompositeStatus {
   label: string
+  book?: string
+  shadow?: CompositeShadow | null
   size: number
   phase: CompositePhase
   started_at: number
