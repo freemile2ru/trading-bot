@@ -12,6 +12,9 @@ os.environ["NEWS_ENABLED"] = "false"          # the news loop scrapes the web
 os.environ["AUTOTRADER_DAILY_MIN"] = "false"  # forces an entry when idle — tests opt in explicitly
 os.environ.setdefault("DAILY_RISK_PCT", "0")  # the daily risk budget re-sizes every book and lifts the caps — tests opt in explicitly
 os.environ.setdefault("SHORT_HEAT_PCT", "0")  # the shared short heat reads four books' wallets at every short — tests opt in explicitly
+os.environ.setdefault("LONG_REGIME", "off")    # the long regime reads BTC at every long — tests opt in explicitly
+os.environ.setdefault("LONGS_OFF", "auto:ta,auto:weekly,auto:factor,weekly_rs")   # the 2026-11-17 side switches, off by default since 11-23: their tests keep the list
+os.environ.setdefault("LONG_GATE_FLAGS", "funding_paid,btc_up,chasing_4h,us_open")   # the long gate's four original conditions, two of them retired 11-23
 os.environ.setdefault("LONG_GATE", "false")   # the live long gate reads Binance at every long — tests opt in explicitly
 # Module-level wallets and books (main/auto paper, main/auto live, scalper) open their databases
 # at import. Point every one at a throwaway directory BEFORE any app module is imported — a test

@@ -32,7 +32,7 @@ from oracle.claude_oracle import synthesize_trade
 from scanner import bus, escalation
 from trading import exits, monitor, sides
 from storage.db import SWING_DB
-from trading import book_switches, coin_lock, guards, regime, short_gate
+from trading import book_switches, coin_lock, guards, long_regime, regime, short_gate
 from experiments import books as experiment_books
 from trading.paper_trader import PaperWallet, main_wallet
 from live import swing as live_swing
@@ -140,6 +140,12 @@ REVERSAL_MAX_OPEN = int(os.getenv("AUTOTRADER_REVERSAL_MAX_OPEN", "12"))
 # after costs (t 4.9, both halves positive, 68% of slots) while buying the bottom LOST −0.4%/slot in both halves and under
 # both BTC trends. The first live day said the same: every short won, every long lost. Set "short,long" to run both.
 REVERSAL_SIDES = tuple(s.strip() for s in os.getenv("AUTOTRADER_REVERSAL_SIDES", "short").split(",") if s.strip() in ("short", "long"))
+# 2026-11-23 the flip: while BTC is in the bull state (trading/long_regime.py) the short gate refuses the slot's shorts, and the
+# lane BUYS the same names instead — the strongest coins of the sweep. On three years of 4h legs (research/long_side_lab.py)
+# those longs made +0.024R a leg on the unseen 2023-25 data and +0.040R on 2025-26 in the bull state (t 1.3–1.5: the same sign
+# twice, below the pre-set bar), while the score's own long side — the dip — lost in every state. Judged forward on the lane's
+# record by side; AUTOTRADER_REVERSAL_FLIP=false leaves the lane flat in a bull tape, as before.
+REVERSAL_FLIP = os.getenv("AUTOTRADER_REVERSAL_FLIP", "true").lower() != "false"
 # 2026-11-14: the legs' profit lock trails 1 daily ATR from the best price once armed (+1% of notional) instead of keeping
 # 65% of the peak — on the −4.5% alt day of 11-14 the ten shorts were all right and the 65% lock banked $144 of $1,061.
 # The 65% rule and a half-ATR trail run as shadows beside every leg (trading/exits.LOCK_SHADOWS). 0 restores the 65% keep.
@@ -514,6 +520,9 @@ async def _enter(
         levels = strategy.build_levels(direction, entry, scan, fast)
     if direction == "long" and sides.longs_off("auto:ta"):                                          # the side switch (2026-11-17)
         logger.info("Auto-entry long %s skipped — %s", scan["symbol"], await sides.refuse("auto:ta", scan["symbol"], time.time(), price))
+        return None
+    if direction == "long" and (gated := await long_regime.longs_off()):                            # the long regime (2026-11-23)
+        logger.info("Auto-entry long %s skipped — %s", scan["symbol"], await long_regime.refuse("auto:ta", scan["symbol"], time.time(), price, gated))
         return None
     if direction == "short" and (gated := await short_gate.shorts_off()):                           # the short gate (2026-11-20)
         logger.info("Auto-entry short %s skipped — %s", scan["symbol"], await short_gate.refuse("auto:ta", scan["symbol"], time.time(), price, gated))
@@ -990,6 +999,9 @@ async def _daily_minimum(by_symbol: dict[str, dict], held: set[str], orders: dic
     if direction == "long" and sides.longs_off("auto:ta"):                                          # the side switch (2026-11-17)
         note(f"long {scan['symbol']} skipped: {await sides.refuse('auto:ta', scan['symbol'], now, price)}")
         return None
+    if direction == "long" and (gated := await long_regime.longs_off()):                            # the long regime (2026-11-23)
+        note(f"long {scan['symbol']} skipped: {await long_regime.refuse('auto:ta', scan['symbol'], now, price, gated)}")
+        return None
     if direction == "short" and (gated := await short_gate.shorts_off(now)):                        # the short gate (2026-11-20)
         note(f"short {scan['symbol']} skipped: {await short_gate.refuse('auto:ta', scan['symbol'], now, price, gated)}")
         return None
@@ -1133,6 +1145,9 @@ async def _open_mirror_leg(w: PaperWallet, symbol: str, direction: str, stop_pct
             return None
         if direction == "long" and sides.longs_off(f"auto:{lane}"):                                    # the side switch (2026-11-17)
             logger.info("%s leg long %s skipped: %s", lane, symbol, await sides.refuse(f"auto:{lane}", symbol, time.time(), price))
+            return None
+        if direction == "long" and (gated := await long_regime.longs_off()):                           # the long regime (2026-11-23)
+            logger.info("%s leg long %s skipped: %s", lane, symbol, await long_regime.refuse(f"auto:{lane}", symbol, time.time(), price, gated))
             return None
         if direction == "short" and (gated := await short_gate.shorts_off()):                          # the short gate (2026-11-20)
             logger.info("%s leg short %s skipped: %s", lane, symbol, await short_gate.refuse(f"auto:{lane}", symbol, time.time(), price, gated))
@@ -1435,7 +1450,10 @@ async def _reversal_lane(scans: list[dict]) -> None:
             if direction == "short":
                 await short_gate.refuse("auto:reversal", sym, now, await monitor.live_price(sym), gated)
         logger.info("Autotrader reversal lane: %d short picks refused — %s", sum(1 for _, d in picks if d == "short"), gated)
-        picks = [(sym, d) for sym, d in picks if d != "short"]
+        flip = REVERSAL_FLIP and await long_regime.bull()
+        picks = [(sym, "long" if d == "short" else d) for sym, d in picks if d != "short" or flip]      # bull: the names it would sell, bought (2026-11-23)
+        if flip:
+            logger.info("Autotrader reversal lane: bull regime — the slot's strongest names are bought instead (%s)", ", ".join(s for s, _ in picks))
     try:
         from experiments import prop                      # the same picks under Propr's rules, on the prop book's own ledger
         await prop.mirror_reversal(picks, scores, now)
@@ -1512,7 +1530,8 @@ async def _lanes_report() -> dict:
         rep["sides"] = await asyncio.to_thread(sides.report)                                          # the side switch (2026-11-17)
         from trading import short_heat
         rep["short_heat"] = await asyncio.to_thread(short_heat.report)                                # the shared short heat (2026-11-23)
-        rep["short_gate"] = await short_gate.report()                                                 # the short gate (2026-11-20)
+        rep["short_gate"] = await short_gate.report()
+        rep["long_regime"] = await long_regime.report()                                               # the long regime (2026-11-23)                                                 # the short gate (2026-11-20)
         from experiments import reversal_index
         rep["index_leg"] = await asyncio.to_thread(reversal_index.audit)                              # the index leg beside the coin legs (2026-11-17)
     except Exception as e:

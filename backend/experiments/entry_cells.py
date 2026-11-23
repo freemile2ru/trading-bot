@@ -44,6 +44,11 @@ SINCE = datetime(2026, 11, 12, tzinfo=timezone.utc).timestamp()
 VERDICT_N = 40
 MIN_GAP_PCT = 0.5
 GATE = {"funding_max_pct": 0.01, "btc24_max_pct": 0.0, "pre4_max_pct": 0.0, "hours_off": (12, 16)}
+# 2026-11-23: only these flags refuse a long. btc_up and chasing_4h are measured and recorded but no longer refuse: they let
+# a long through only when BTC was down on the day and the coin down over 4h — the dip — and research/long_side_lab.py
+# found the dip losing in every regime over three years while strength paid in an uptrend. Their forward record agreed
+# that they separated nothing: 39 refused longs −0.21% over 24h against −0.24% for the 43 kept.
+GATE_ACTIVE = tuple(f.strip() for f in os.getenv("LONG_GATE_FLAGS", "funding_paid,us_open").split(",") if f.strip())
 SHORT_CELLS = {"btc_up_day": "BTC ≥ +2% over the 24h before the entry", "late_us": "opened 16–20 UTC"}
 SHADOW_HOLD_H = 24
 FEE_RT_PCT = 0.10
@@ -248,7 +253,7 @@ async def gate_long(book: str, symbol: str, now: float, price: float) -> str | N
     if not LONG_GATE or not is_crypto(symbol):
         return None
     c = await conditions(symbol, "long", now, price)
-    flags = gate_flags(c)
+    flags = [f for f in gate_flags(c) if f in GATE_ACTIVE]
     if not flags:
         return None
     key = f"{book}:{symbol}:{int(now // 900)}"                       # one record per book, coin and quarter hour

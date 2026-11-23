@@ -161,7 +161,8 @@ MAX_HOLD_H = 7 * 24                                               # the only clo
 BE_PCT = float(os.getenv("COPY_BE_PCT", "2")) or None            # 2026-11-17 the profit floor: a copy that has been this % up never closes at a loss
                                                                   # (trading/exits be_at_pct; 0 switches it off). Set after the NEAR copy of 11-16 went
                                                                   # +$618 → −$420 under a lock that arms at 3%: replayed +$441 (prod, 44) / +$565 (local, 148).
-COPY_SIDES = os.getenv("COPY_SIDES", "short" if book_switches.PRODUCTION else "both")
+COPY_SIDES = os.getenv("COPY_SIDES", "both")                      # 2026-11-23 (the user: "turn them all back on including prod"): both sides everywhere;
+                                                                  # a crypto copy long still waits for the long regime (trading/long_regime.py). Was:
                                                                   # 2026-11-17 (the user: "turn off the copy longs in production until we have more
                                                                   # data and winning streaks for local longs"): production copies shorts only; local
                                                                   # keeps both so the long record keeps growing. Each refused long is written down and
@@ -1099,6 +1100,15 @@ async def mirror(now: float | None = None) -> dict:
                               "moved_pct": round(moved, 3), "age_h": round(age_h, 1), "consensus": n_agree, "second_look": {k: look[k] for k in ("view", "concerns", "claude")}})
                 logger.info("Copy %s %s vetoed by the second look: %s", r["side"], r["symbol"], look["why"])
                 continue
+            if r["side"] == "long" and COPY_SIDES != "short" and market == "crypto":
+                from trading import long_regime                              # the long regime (2026-11-23): crypto longs only while BTC trends up
+                off = await long_regime.longs_off()
+                if off:
+                    await long_regime.refuse(book, r["symbol"], now, mark, off)
+                    _record_skip({"ts": now, "leader": name, "venue": L.get("venue"), "symbol": r["symbol"], "side": r["side"], "position_id": r["position_id"],
+                                  "variant": variant, "reason": f"long regime: {off}", "mark": mark})
+                    logger.info("Copy long %s skipped: %s", r["symbol"], off)
+                    continue
             if r["side"] == "long" and COPY_SIDES == "short":
                 from experiments import entry_cells
                 await entry_cells.refuse_long(book, r["symbol"], now, mark, "side_off")

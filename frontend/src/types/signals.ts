@@ -279,6 +279,10 @@ export interface AutoSummary extends Omit<Portfolio, 'open_trades' | 'closed_tra
     /** The side switch (2026-11-17): listed books open no long until their refused longs earn the side back. */
     sides?: { rule: string; back_n: number; back_pct: number
               books: Record<string, { longs_off: boolean; record: { n: number; settled: number; mean_pct: number | null; halves_pct: (number | null)[]; wins: number; earned: boolean } }> }
+    /** The long regime (trading/long_regime.py, 2026-11-23): longs open only while BTC trends up. */
+    long_regime?: { rule: string; rule_text: string; evidence: string
+                    now: { open: boolean; bull: boolean | null; rule: string; why: string; btc_trend?: string | null; btc_7d_pct?: number | null }
+                    record: { refused: number; settled: number; mean_pct: number | null; wins: number } }
     /** The shared short heat (trading/short_heat.py, 2026-11-23): open short risk at the stops across auto, prop, composite and the index leg. */
     short_heat?: { on: boolean; cap_pct: number; cap_usd: number; heat_usd: number; by_book: Record<string, number>; limits_usd: Record<string, number>
                    skipped: number; recent: { ts: number; book: string; symbol: string; risk_usd: number; heat_usd: number; limit_usd: number }[] }
