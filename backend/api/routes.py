@@ -610,6 +610,13 @@ async def trend_long_status():
     return await asyncio.to_thread(trend_long.status)
 
 
+@router.post("/trend-long/tick")
+async def trend_long_tick_now():
+    """Run the book's daily decision now (it is otherwise taken once a UTC day)."""
+    from experiments import trend_long
+    return {"tick": await trend_long.tick(force=True), "status": await asyncio.to_thread(trend_long.status)}
+
+
 @router.get("/short-heat")
 async def short_heat_report():
     """The shared short heat (trading/short_heat.py, 2026-11-23): open short risk at the stops across the books that take the
