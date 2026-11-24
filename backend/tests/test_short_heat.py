@@ -25,7 +25,26 @@ def books_(monkeypatch):
     monkeypatch.setattr(short_heat, "_wallet", lambda b: wallets.get(b))
     monkeypatch.setattr(risk_budget, "base_equity", lambda: 50_000.0)
     monkeypatch.setattr(short_heat, "CAP_PCT", 5.0)
+    monkeypatch.setattr(short_heat, "OWN_PCT", {})                 # the shared rule; the composite's own cap has its own tests
     return wallets
+
+
+def test_the_composite_has_its_own_cap_and_is_out_of_the_shared_heat(books_, monkeypatch):
+    monkeypatch.setattr(short_heat, "OWN_PCT", {"composite": 4.0})                                 # $2,000 of its own
+    books_["auto"].trades = [_short(20_000, 10)]                                                   # $2,000: the shared heat is past the experiments' share
+    books_["prop"].trades = [_short(4_000, 10)]
+    for n in range(3):
+        assert short_heat.room("composite", "SOLUSDT", 500.0) is None                              # the others' legs do not count against it
+        books_["composite"].trades.append(_short(5_000, 10))
+    books_["composite"].trades.append(_short(12_500, 2, source="copy_stocks"))                     # nor do its stock copies
+    assert short_heat.room("composite", "UNIUSDT", 500.0) is None                                  # 1,500 + 500 = its 2,000
+    why = short_heat.room("composite", "ETHUSDT", 501.0)
+    assert why and "composite's own short heat" in why and "$2,000" in why
+    assert short_heat.room("auto", "ETHUSDT", 100.0) is None                                       # 2,400 + 100 of 2,500: the composite's 1,500 is not in it
+    assert short_heat.room("reversal_index", "ALTIDX", 100.0)                                      # the index leg is still inside the shared 60%
+    rep = short_heat.report()
+    assert rep["heat_usd"] == 2_400.0 and rep["by_book"]["composite"] == 1_500.0
+    assert rep["limits_usd"]["composite"] == 2_000.0 and rep["limits_usd"]["reversal_index"] == 1_500.0 and rep["own_cap_books"] == ["composite"]
 
 
 def test_heat_is_the_dollars_at_the_stops_of_the_open_crypto_shorts(books_):
@@ -86,6 +105,7 @@ def test_the_composite_refuses_a_reversal_short_when_the_heat_is_full_but_takes_
     monkeypatch.setattr(monitor, "live_price", price)
     monkeypatch.setattr(sizing, "daily_atr_pct", atr)
     monkeypatch.setattr(short_heat, "CAP_PCT", 5.0)
+    monkeypatch.setattr(short_heat, "OWN_PCT", {})                 # SHORT_HEAT_COMPOSITE_PCT=0: the composite inside the shared cap
     monkeypatch.setattr(risk_budget, "base_equity", lambda: 50_000.0)
     monkeypatch.setattr(short_heat, "_wallet", lambda b: _W([_short(12_000, 10)]) if b == "auto" else w if b == "composite" else None)
     now = time.time()

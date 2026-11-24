@@ -283,7 +283,7 @@ export interface AutoSummary extends Omit<Portfolio, 'open_trades' | 'closed_tra
     long_regime?: { rule: string; rule_text: string; evidence: string
                     now: { open: boolean; bull: boolean | null; rule: string; why: string; btc_trend?: string | null; btc_7d_pct?: number | null }
                     record: { refused: number; settled: number; mean_pct: number | null; wins: number } }
-    /** The shared short heat (trading/short_heat.py, 2026-11-23): open short risk at the stops across auto, prop, composite and the index leg. */
+    /** The shared short heat (trading/short_heat.py, 2026-11-23): open short risk at the stops across auto, prop and the index leg; the composite has its own cap (own_cap_books, 2026-11-24). */
     short_heat?: { on: boolean; cap_pct: number; cap_usd: number; heat_usd: number; by_book: Record<string, number>; limits_usd: Record<string, number>
                    skipped: number; recent: { ts: number; book: string; symbol: string; risk_usd: number; heat_usd: number; limit_usd: number }[] }
     /** The short gate (trading/short_gate.py, 2026-11-20): the directional short books open no short while BTC rises, nor

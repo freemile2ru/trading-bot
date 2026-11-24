@@ -15,6 +15,16 @@ The rule (the user's choice of three, 2026-11-23: "Shared risk cap"):
               the room the promoted one would have used. A leg that does not fit is skipped, not cut, and written down.
 What this costs: the composite and the index leg take fewer legs while the cap is full, so their 40-leg verdicts arrive
 later, and the composite's record is no longer "every short the sources open". SHORT_HEAT_PCT=0 turns it off.
+2026-11-24, the composite's own cap (the user: "yeah give its own cap"). In the rule's first day the composite was refused
+ten coin shorts and opened none: the lane and the prop book take the slot first (about $1,340 at their stops), and a $500
+composite leg on top never fit under the experiments' 60% ($1,480). The book took only stock copies, so its 40-leg verdict
+was measuring a different book. Now:
+  the composite   is measured against its OWN open coin shorts only, up to OWN_PCT["composite"] of the base ledger
+                  (4% → about $1,975, three legs at $500), and its legs no longer count in the shared heat of the others.
+What this costs: the multiplication the cap was built against is partly back — the same slot can stand at the full shared
+cap AND the composite's own (about $4,450 at the stops in all, against $2,470 shared-only). The composite is a local paper
+experiment under its own 1%-a-day and 5% drawdown floors; if it is ever promoted, it goes back inside the shared cap.
+SHORT_HEAT_COMPOSITE_PCT=0 puts it back there now.
 Not capped: longs, hedges, the autotrader's TA entries (counted in the heat once open), the copy books (the leader's
 decision), the burst books and weekly_rs (their own small wallets), composite_wide (a measurement beside the composite).
 """
@@ -31,6 +41,7 @@ logger = logging.getLogger("trading.short_heat")
 CAP_PCT = float(os.getenv("SHORT_HEAT_PCT", "5"))
 BOOKS = ("auto", "prop", "composite", "reversal_index")
 LIMIT = {"auto": 1.0, "prop": 1.0, "composite": 0.6, "reversal_index": 0.6}
+OWN_PCT = {b: v for b, v in {"composite": float(os.getenv("SHORT_HEAT_COMPOSITE_PCT", "4"))}.items() if v > 0}   # % of the base ledger, own heat only
 KEEP = 200
 SKIP_KEY = kv.key("short_heat", "skipped")
 
@@ -82,12 +93,19 @@ def room(book: str, symbol: str, risk_usd: float, now: float | None = None) -> s
         return None
     if cap <= 0:
         return None
-    total, limit = sum(held.values()), cap * LIMIT[book]
-    if total + risk_usd <= limit:
-        return None
-    who = ", ".join(f"{b} ${v:,.0f}" for b, v in held.items()) or "nothing"
-    why = (f"shared short heat: ${total:,.0f} already at the stops ({who}) + ${risk_usd:,.0f} > ${limit:,.0f}"
-           + (f" ({LIMIT[book]:.0%} of the ${cap:,.0f} cap for an experiment book)" if LIMIT[book] < 1 else f" ({CAP_PCT:g}% of the base ledger)"))
+    if book in OWN_PCT:                                              # its own cap: only its own open shorts count
+        total, limit = held.get(book, 0.0), cap / CAP_PCT * OWN_PCT[book]
+        if total + risk_usd <= limit:
+            return None
+        why = f"{book}'s own short heat: ${total:,.0f} already at its stops + ${risk_usd:,.0f} > ${limit:,.0f} ({OWN_PCT[book]:g}% of the base ledger)"
+    else:
+        shared = {b: v for b, v in held.items() if b not in OWN_PCT}
+        total, limit = sum(shared.values()), cap * LIMIT[book]
+        if total + risk_usd <= limit:
+            return None
+        who = ", ".join(f"{b} ${v:,.0f}" for b, v in shared.items()) or "nothing"
+        why = (f"shared short heat: ${total:,.0f} already at the stops ({who}) + ${risk_usd:,.0f} > ${limit:,.0f}"
+               + (f" ({LIMIT[book]:.0%} of the ${cap:,.0f} cap for an experiment book)" if LIMIT[book] < 1 else f" ({CAP_PCT:g}% of the base ledger)"))
     try:
         rows = kv.get_sync(SKIP_KEY) or []
         kv.set_sync(SKIP_KEY, (rows + [{"ts": now or time.time(), "book": book, "symbol": symbol, "risk_usd": round(risk_usd, 2),
@@ -100,5 +118,8 @@ def room(book: str, symbol: str, risk_usd: float, now: float | None = None) -> s
 def report() -> dict:
     held, cap = heat(), cap_usd()
     skipped = kv.get_sync(SKIP_KEY) or []
-    return {"on": CAP_PCT > 0, "cap_pct": CAP_PCT, "cap_usd": round(cap, 2), "heat_usd": round(sum(held.values()), 2), "by_book": held,
-            "limits_usd": {b: round(cap * x, 2) for b, x in LIMIT.items()}, "skipped": len(skipped), "recent": skipped[-15:][::-1]}
+    own = {b: round(cap / CAP_PCT * p, 2) for b, p in OWN_PCT.items()} if CAP_PCT > 0 else {}
+    return {"on": CAP_PCT > 0, "cap_pct": CAP_PCT, "cap_usd": round(cap, 2),
+            "heat_usd": round(sum(v for b, v in held.items() if b not in own), 2),          # the shared heat; a book with its own cap is beside it
+            "by_book": held, "limits_usd": {b: own.get(b, round(cap * x, 2)) for b, x in LIMIT.items()}, "own_cap_books": sorted(own),
+            "skipped": len(skipped), "recent": skipped[-15:][::-1]}
