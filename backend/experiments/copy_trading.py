@@ -184,6 +184,22 @@ VARIANTS: dict[str, dict] = {
     "late": {"label": "Late entries, half size", "note": f"Base leaders; a position up to their whole hold old is still copied at {LATE_SIZE_X:g}× size when it has moved ≤ {LATE_SMALL_FRAC:g} of their typical win."},
 }
 MARKETS = ("crypto", "stocks", "futures")
+# The 40-copy review (2026-11-24; the freeze of 2026-11-04 ended at production's 44th crypto copy). Copies since 11-04, R on
+# the leg's own risk — production (44) and the research machine (100):
+#   stops       no stop bucket separates on either ledger (the 11-04 hint "2–4% won 8/8" did not repeat): unchanged
+#   consensus   shorts with 2+ leaders: +0.03R vs +0.16R alone on production, +0.02R vs −0.24R locally — opposite signs:
+#               still recorded, still not sized (CONSENSUS_X 1.0)
+#   variants    crypto "fast" −0.67R over 6 (1 won) and −0.44R over 10; "wide" −0.14R over 7 and −0.19R over 53 (−$3,597,
+#               most of the local loss); "base" +0.16R over 30 (70% won) and 0.00R over 36. Both lose on both ledgers, so
+#               they are OFF for crypto: VARIANTS_OFF. The stock book's variants do not separate and stay.
+#   their week  not one of the three, read beside them: copies of a leader whose own week was losing (week ×0.5) made −0.39R
+#               over 9 (2 won) and −0.66R over 9 (1 won). Halving them was half an answer; on crypto they are now refused
+#               (WEEK_BLOCK). On stocks the same cell is positive (+0.52R over 3, +0.10R over 6) and stays halved.
+# What is left — base and late, the leader's week not losing — made +0.20R over 29 on production (t 1.4) and 0.00R over 36
+# locally: this stops two losses, it does not show an edge. A refused position is written down with its price and scored
+# like every skip; both rules are read again when 30 of their refusals have an outcome.
+VARIANTS_OFF: dict[str, set[str]] = {"crypto": {v.strip() for v in os.getenv("COPY_CRYPTO_VARIANTS_OFF", "fast,wide").split(",") if v.strip()}}
+WEEK_BLOCK = {m.strip() for m in os.getenv("COPY_WEEK_BLOCK", "crypto").split(",") if m.strip()}    # markets where a leader's losing week refuses the copy
 
 _state = {"last_poll": 0.0}
 _perp_cache: dict = {"at": 0.0, "symbols": set(), "market": {}}     # Binance's perps (crypto and TradFi) and each one's asset class
@@ -966,6 +982,14 @@ def week_multiplier(leader_id: str, now: float) -> tuple[float, str]:
     return 1.0, desc
 
 
+def week_block(leader_id: str, market: str, now: float) -> str | None:
+    """Why a leader's new position is not copied in this market: their own week is losing (2026-11-24, WEEK_BLOCK)."""
+    if market not in WEEK_BLOCK:
+        return None
+    x, why = week_multiplier(leader_id, now)
+    return f"leader's week is losing — {why.split(' → ')[0]} (not copied on {market} since 2026-11-24)" if x < 1.0 else None
+
+
 def leader_room(leader_id: str, open_copies: list[dict]) -> str | None:
     """Why another copy of this leader is refused: MAX_PER_LEADER of theirs already open across the copy books."""
     n = sum(1 for t in open_copies if t.get("leader_id") == leader_id)
@@ -1053,7 +1077,7 @@ async def mirror(now: float | None = None) -> dict:
                                   reason=f"{market} copies retired 2026-11-03 — no book takes commodity perps", mark=None))
                 continue
             why_block = (probation or coin_lock.recent_stop_out(r["symbol"], r["side"]) or leverage_block(r)
-                         or leader_room(L["id"], [t for _, t in ours.values()] + opened))
+                         or leader_room(L["id"], [t for _, t in ours.values()] + opened) or week_block(L["id"], market, now))
             if market == "stocks" and not why_block:
                 from ops import calendar
                 why_block = calendar.earnings_block(r["symbol"])
@@ -1068,6 +1092,11 @@ async def mirror(now: float | None = None) -> dict:
                 if L["id"] not in follows[variant] or any(k[0] == r["position_id"] for k in ours) or not book_switches.enabled(book):
                     continue
                 skip = dict(ts=now, leader=name, venue=L.get("venue"), symbol=r["symbol"], side=r["side"], position_id=r["position_id"], variant=variant)
+                if variant in VARIANTS_OFF.get(market, ()):                    # the 40-copy review (2026-11-24); written down so the rule can be read again
+                    if L["id"] not in follows.get("base", ()):                 # a base leader's position is the base rule's to take: not a refusal
+                        _record_skip({**skip, "reason": why_block or f"the {VARIANTS[variant]['label']} rule is off for {market} since 2026-11-24 (it lost on both ledgers)",
+                                      "mark": mark, "leader_entry": r["entry"], "consensus": n_agree})
+                    continue
                 if why_block:
                     _record_skip({**skip, "reason": why_block, "mark": None})
                     continue
@@ -1513,7 +1542,7 @@ def _why_not(by_leader: dict, open_: list[dict]) -> dict:
 
 def config() -> dict:
     return {"leaders_n": LEADERS_N, "wide_n": WIDE_N, "max_leader_leverage": MAX_LEADER_LEVERAGE, "max_per_leader": MAX_PER_LEADER, "pattern_n": PATTERN_N,
-            "pattern_up": PATTERN_UP, "pattern_down": PATTERN_DOWN, "week_n": WEEK_N, "week_days": WEEK_DAYS, "fast_hold_h": FAST_HOLD_H, "late_size_x": LATE_SIZE_X, "venues": list(VENUES), "leg_pct": LEG_PCT, "risk_pct": RISK_PCT, "max_risk_pct": MAX_RISK_PCT, "max_leverage": MAX_LEVERAGE, "max_open": MAX_OPEN, "disaster_pct": DISASTER_PCT,
+            "variants_off": {m: sorted(v) for m, v in VARIANTS_OFF.items()}, "week_block": sorted(WEEK_BLOCK), "pattern_up": PATTERN_UP, "pattern_down": PATTERN_DOWN, "week_n": WEEK_N, "week_days": WEEK_DAYS, "fast_hold_h": FAST_HOLD_H, "late_size_x": LATE_SIZE_X, "venues": list(VENUES), "leg_pct": LEG_PCT, "risk_pct": RISK_PCT, "max_risk_pct": MAX_RISK_PCT, "max_leverage": MAX_LEVERAGE, "max_open": MAX_OPEN, "disaster_pct": DISASTER_PCT,
             "stop_x": STOP_X, "stop_pct_min": STOP_PCT_MIN, "max_leg_pct": MAX_LEG_PCT, "max_gross_pct": MAX_GROSS_PCT, "day_loss_halt_pct": DAY_LOSS_HALT_PCT,
             "leader_probation_n": LEADER_PROBATION_N, "leader_probation_days": LEADER_PROBATION_DAYS, "venue_measure_n": VENUE_MEASURE_N, "venue_measure_x": VENUE_MEASURE_X, "max_leg_pct_by_market": MAX_LEG_PCT_BY_MARKET, "fee_gate_x": FEE_GATE_X, "round_trip_pct": round(round_trip_pct(), 3), "reduce_frac": REDUCE_FRAC,
             "late_age_frac": LATE_AGE_FRAC, "late_move_frac": LATE_MOVE_FRAC, "adverse_frac": ADVERSE_FRAC, "max_hold_h": MAX_HOLD_H, "consensus_x": CONSENSUS_X, "be_pct": BE_PCT, "be_live": BE_LIVE, "sides": COPY_SIDES,

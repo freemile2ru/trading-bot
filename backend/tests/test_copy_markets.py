@@ -267,6 +267,53 @@ def test_wide_variant_skips_legs_that_fight_the_tape(tmp_path, monkeypatch):
     kv.delete_sync(ct._k("leaders"), ct._k("seen", "L8"), ct._k("skipped"))
 
 
+def test_the_review_of_2026_11_24_switches_crypto_rules_off_and_refuses_a_losing_week(tmp_path, monkeypatch):
+    """The wide rule is off for crypto: a wide-only leader's coin is written down, not copied, while their stock perp still
+    is; a base leader whose own week is losing is refused on crypto and copied on stocks."""
+    from trading import book_switches, monitor
+    from trading.paper_trader import PaperWallet
+    from storage import state as kv
+    names = {("crypto", "base"): "copy_trading", ("crypto", "wide"): "copy_crypto_wide", ("stocks", "base"): "copy_stocks", ("stocks", "wide"): "copy_stocks_wide"}
+    ws = {k: PaperWallet(str(tmp_path / f"{n}.db"), label=n, initial_balance=10_000) for k, n in names.items()}
+    monkeypatch.setattr(ct, "VARIANTS", {v: ct.VARIANTS[v] for v in ("base", "wide")})
+    monkeypatch.setattr(ct, "ALL_BOOKS", names)
+    for k, n in names.items():
+        monkeypatch.setitem(books.WALLETS, n, ws[k])
+    monkeypatch.setattr(books, "ENABLED", True)
+    monkeypatch.setattr(book_switches, "enabled", lambda name: True)
+    monkeypatch.setattr(ct, "LOG_DB", str(tmp_path / "log.db"))
+    monkeypatch.setattr(ct, "LEADERS_N", 1)
+    monkeypatch.setattr(ct, "VARIANTS_OFF", {"crypto": {"wide", "fast"}})
+    monkeypatch.setattr(ct, "WEEK_BLOCK", {"crypto"})
+    monkeypatch.setattr(ct, "week_multiplier", lambda lid, now: (0.5, "their week: 1/5 won, -6.0% summed → ×0.5") if lid == "TOP" else (1.0, "their week: 2 close(s) seen, under 3"))
+    pool = [{"id": "TOP", "venue": "binance", "nickname": "top", "score": 9, "profile": PROF}, {"id": "LOW", "venue": "binance", "nickname": "low", "score": 1, "profile": PROF}]
+    kv.set_sync(ct._k("leaders"), {"at": NOW, "pool": pool})
+    kv.delete_sync(ct._k("seen", "TOP"), ct._k("seen", "LOW"), ct._k("skipped"))
+    assert ct.variants_of("TOP") == ["base", "wide"] and ct.variants_of("LOW") == ["wide"]
+    assert ct.week_block("TOP", "crypto", NOW).startswith("leader's week is losing — their week: 1/5 won") and ct.week_block("TOP", "stocks", NOW) is None
+    assert ct.week_block("LOW", "crypto", NOW) is None
+
+    def pos(pid, sym, px):
+        return {"position_id": pid, "symbol": sym, "side": "short", "opened_ts": NOW - 600, "closed_ts": None, "entry": px, "close_price": None,
+                "leverage": 5.0, "remaining": 1.0, "roi": 0.0, "status": "Open"}
+
+    async def rows(L, now):
+        return [pos(f"{L['id']}-c", "NEARUSDT" if L["id"] == "LOW" else "SOLUSDT", 4.0), pos(f"{L['id']}-s", "TSLAUSDT" if L["id"] == "LOW" else "NVDAUSDT", 400.0)]
+
+    async def price(sym):
+        return 400.0 if sym in ("TSLAUSDT", "NVDAUSDT") else 4.0
+    monkeypatch.setattr(ct, "leader_rows", rows)
+    monkeypatch.setattr(monitor, "live_price", price)
+    monkeypatch.setattr(tape, "btc_tape", no_tape)
+    out = asyncio.run(ct.mirror(NOW))
+    opened = sorted(t["symbol"] for t in out["opened"])
+    assert opened == ["NVDAUSDT", "TSLAUSDT"], opened                                # both stock perps; neither coin
+    why = {(s["position_id"], s["variant"]): s for s in ct.skipped()}
+    assert "More leaders rule is off for crypto" in why[("LOW-c", "wide")]["reason"] and why[("LOW-c", "wide")]["mark"] == 4.0   # priced, so it is scored
+    assert "leader's week is losing" in why[("TOP-c", "base")]["reason"] and ("TOP-c", "wide") not in why                    # the base rule's refusal, once
+    kv.delete_sync(ct._k("leaders"), ct._k("seen", "TOP"), ct._k("seen", "LOW"), ct._k("skipped"))
+
+
 def test_against_tape():
     from trading import tape
     assert tape.against_tape("long", {"tilt": "down", "pct": -0.5}).startswith("tape:")

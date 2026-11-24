@@ -38,6 +38,15 @@ same name at other times (permutation p 0.41); H1 and H2 fail, H3 holds in sign 
 1.08% to the basket). Not in the hypotheses, so a thing to watch and not a finding: the 25 shorts our filters copied beat
 the basket by 2.38% (t 2.9; vs the name +1.47%, p 0.19) while the 62 they skipped did not (−0.07%); and the whole effect is
 the second half of the window (first half −0.38% vs the basket). One leader (lighter:719444) lost 3.5% to the basket over 15.
+
+The forward question (pre-registered 2026-11-24, the user: "do all"): do OUR filters pick the better stock shorts? Only legs
+first seen from FORWARD_FROM on count — none of them existed when this was written. copied = a copy book took the position;
+skipped = the leaders' other stock shorts in the same log. Measure: excess over the basket at 24h (xb_24h).
+  adds       once both groups have FORWARD_N legs: mean(copied) − mean(skipped) > 0 with Welch t ≥ 2 AND mean(copied) > 0
+             → the filters carry the slice; size the stock copy shorts on that, not on the leaders
+  does not   the difference ≤ 0 at FORWARD_N each → the 25-leg hint was chance; nothing to build
+  unclear    anything else → keep going to 2 × FORWARD_N each, then "does not"
+Re-run this module to read it; it prints the forward line last.
 """
 from __future__ import annotations
 
@@ -60,6 +69,8 @@ BAR = 900                                     # 15m
 HORIZONS = {"4h": 4 * 3600, "24h": 24 * 3600}
 CRASH = ("2026-11-19", "2026-11-20")
 DRAWS = 2000
+FORWARD_FROM = "2026-11-25"                   # legs first seen from this day: unseen when the forward rule was written
+FORWARD_N = 30
 COST_PCT = 0.16                               # the round trip the copy book pays, for the raw column only
 
 
@@ -119,6 +130,27 @@ def _st(d: pd.DataFrame, col: str) -> dict:
     t = float(days.mean() / (days.std(ddof=1) / np.sqrt(len(days)))) if len(days) > 2 and days.std(ddof=1) > 0 else None
     return {"n": len(d), "days": len(days), "mean": round(float(d[col].mean()), 3), "t_day": round(t, 2) if t is not None else None,
             "win": round(float((d[col] > 0).mean()), 2)}
+
+
+def forward(g: pd.DataFrame) -> dict:
+    """The filters' forward record: copied vs skipped leader shorts on stock perps since FORWARD_FROM, excess over the basket at 24h."""
+    d = g[(g.side == "short") & (g.day >= FORWARD_FROM)].dropna(subset=["xb_24h"])
+    a, b = d[d.copied].xb_24h, d[~d.copied].xb_24h
+    out = {"since": FORWARD_FROM, "need": FORWARD_N, "copied": {"n": len(a), "mean": round(float(a.mean()), 3) if len(a) else None},
+           "skipped": {"n": len(b), "mean": round(float(b.mean()), 3) if len(b) else None}}
+    if len(a) < 2 or len(b) < 2:
+        return {**out, "verdict": f"measuring — {len(a)} copied and {len(b)} skipped of {FORWARD_N} each"}
+    diff = float(a.mean() - b.mean())
+    se = float(np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b)))
+    out |= {"diff": round(diff, 3), "t": round(diff / se, 2) if se > 0 else None}
+    n = min(len(a), len(b))
+    if n < FORWARD_N:
+        return {**out, "verdict": f"measuring — {len(a)} copied and {len(b)} skipped of {FORWARD_N} each"}
+    if diff > 0 and se > 0 and diff / se >= 2 and a.mean() > 0:
+        return {**out, "verdict": "adds — the filters carry the slice"}
+    if diff <= 0 or n >= 2 * FORWARD_N:
+        return {**out, "verdict": "does not — the 25-leg hint was chance"}
+    return {**out, "verdict": f"unclear — keep going to {2 * FORWARD_N} each"}
 
 
 def main() -> dict:
@@ -196,6 +228,7 @@ def main() -> dict:
     res["hypotheses"] = {"H1": h1, "H2": h2, "H3": h3, "H4": h4}
     res["verdict"] = ("skill — worth its own allocation" if h1 and h2 and h3 else
                       "suggestive — keep measuring at today's size" if h1 or h2 else "tape — the slice is market direction; no build")
+    res["forward"] = forward(g)
     g.to_pickle(os.path.join(CACHE, "legs.pkl"))
     json.dump(res, open(OUT, "w"), indent=1, default=str)
     return res
@@ -211,3 +244,4 @@ if __name__ == "__main__":
     print("\nshorts by leader:", json.dumps(res["short_by_leader"]))
     print("shorts by symbol:", json.dumps(res["short_by_symbol"]))
     print("\n", res["hypotheses"], "→", res["verdict"])
+    print("forward (our filters, legs since", FORWARD_FROM + "):", json.dumps(res["forward"]))
