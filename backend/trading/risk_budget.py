@@ -26,6 +26,15 @@ found no edge in the short lanes beyond a falling market — on three years the 
 slice (research/short_rally_lab.py) — and the three days to 11-23 lost about $2,800 at the old size. Half the budget is half
 of every leg in the sharing books (the lane's shorts and the two copy books); nothing here changes expectancy. An instance
 whose environment sets DAILY_RISK_PCT keeps its own number.
+
+2026-11-25: the default is 22% (the user: "yeah make it 4.4X", after a 5.3%-range day made $570 on production against the
+$2-3k they expected). Said first, and it stands: this is size, not edge. research/vol_size_lab.py the same day found no
+reading that says when the legs are worth more and no add to a winner that pays, so 4.4× the good day is 4.4× the bounce
+of 11-21 → 11-23 as well. What was NOT changed with it, because the user asked for the budget and these were set after
+their own losses: the per-leg cap (LEG_CAP_PCT, 1% of a leg's book — so the copy books, already near it, hardly grow and
+the lane's legs go from about $120 to about $510), the shared short heat cap (trading/short_heat.py, 5%), and the day
+stop, which used to BE the budget and is now its own number: DAILY_RISK_STOP_PCT, 5% of the base ledger (the $2,500 it
+was), so a bad day still ends where it did. DAILY_RISK_STOP_PCT=0 puts the stop back at the budget.
 """
 from __future__ import annotations
 
@@ -37,7 +46,8 @@ from storage import state as kv
 
 logger = logging.getLogger("trading.risk_budget")
 
-DAILY_RISK_PCT = float(os.getenv("DAILY_RISK_PCT", "5"))
+DAILY_RISK_PCT = float(os.getenv("DAILY_RISK_PCT", "22"))
+DAY_STOP_PCT = float(os.getenv("DAILY_RISK_STOP_PCT", "5"))      # the day's loss that stops the sharing books, % of the base ledger; 0 = the budget itself
 DAILY_TARGET_USD = float(os.getenv("DAILY_TARGET_USD", "500"))
 BASE_BOOK = os.getenv("DAILY_RISK_BASE_BOOK", "auto")
 ENABLED = DAILY_RISK_PCT > 0
@@ -146,6 +156,7 @@ def compute(now: float | None = None) -> dict:
         return {"on": False, "pct": DAILY_RISK_PCT, "target_usd": DAILY_TARGET_USD}
     equity = base_equity()
     budget = round(equity * DAILY_RISK_PCT / 100, 2)
+    stop = round(equity * DAY_STOP_PCT / 100, 2) if DAY_STOP_PCT > 0 else budget
     books = {}
     for b in BOOKS:
         closed = closed_trades(b)
@@ -180,13 +191,13 @@ def compute(now: float | None = None) -> dict:
         expected += x["expected_usd_day"]
     pnl = day_pnl(now)
     used = round(max(0.0, -sum(pnl.values())), 2)
-    blocked = used >= budget > 0
+    blocked = used >= stop > 0
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
     if blocked and kv.get_sync(kv.key("risk_budget", "blocked", day)) is None:
-        kv.set_sync(kv.key("risk_budget", "blocked", day), {"at": now, "used": used, "budget": budget}, 3 * 86400)
-        logger.warning("Daily risk budget hit: −$%.0f on the day against $%.0f — no sharing book opens anything until 00:00 UTC", used, budget)
+        kv.set_sync(kv.key("risk_budget", "blocked", day), {"at": now, "used": used, "budget": budget, "stop": stop}, 3 * 86400)
+        logger.warning("Daily risk stop hit: −$%.0f on the day against $%.0f — no sharing book opens anything until 00:00 UTC", used, stop)
     return {"on": True, "pct": DAILY_RISK_PCT, "base_book": BASE_BOOK, "base_equity": round(equity, 2), "budget_usd": budget, "books": books,
-            "day_pnl": pnl, "day_pnl_total": round(sum(pnl.values()), 2), "used_usd": used, "left_usd": round(max(0.0, budget - used), 2), "blocked": blocked,
+            "day_pnl": pnl, "day_pnl_total": round(sum(pnl.values()), 2), "used_usd": used, "left_usd": round(max(0.0, stop - used), 2), "stop_usd": stop, "stop_pct": DAY_STOP_PCT, "blocked": blocked,
             "target_usd": DAILY_TARGET_USD, "expected_usd_day": round(expected, 2), "needed_r": round(DAILY_TARGET_USD / budget, 3) if budget else None,
             "floor_r": FLOOR_R, "record_n": RECORD_N, "maturity_n": MATURITY_N, "leg_cap_pct": LEG_CAP_PCT, "at": now}
 

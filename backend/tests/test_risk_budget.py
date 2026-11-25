@@ -112,3 +112,25 @@ def test_no_leg_risks_more_than_the_cap_share_of_its_own_book(monkeypatch):
     monkeypatch.setattr(rb, "report", lambda now=None, max_age_s=0: rep)
     leg = rb.leg_risk("copy_stocks", now)
     assert leg["risk_usd"] == 330.0 and leg["leg_capped"] and "capped at 1% of the book ($330)" in leg["why"]
+
+
+def test_the_day_stop_is_its_own_number_below_a_larger_budget(monkeypatch):
+    """2026-11-25: the budget went to 22% of the ledger; the day still stops at 5% of it (what it was), not at the budget."""
+    now = 1_794_700_000.0
+    rows = [{"id": f"s{i}", "pnl_usd": 3.0, "risk_usd": 150.0, "opened_ts": now - i * 28_800} for i in range(40)]
+    monkeypatch.setattr(rb, "closed_trades", lambda b: rows)
+    monkeypatch.setattr(rb, "base_equity", lambda: 50_000.0)
+    monkeypatch.setattr(rb, "book_equity", lambda b: 50_000.0)
+    monkeypatch.setattr(rb, "ENABLED", True)
+    monkeypatch.setattr(rb, "DAILY_RISK_PCT", 22.0)
+    monkeypatch.setattr(rb, "DAY_STOP_PCT", 5.0)
+    monkeypatch.setattr(rb.kv, "get_sync", lambda k: None)
+    monkeypatch.setattr(rb.kv, "set_sync", lambda *a, **k: None)
+    monkeypatch.setattr(rb, "day_pnl", lambda now_: {"auto:reversal": -2_400.0})
+    rep = rb.compute(now)
+    assert rep["budget_usd"] == 11_000.0 and rep["stop_usd"] == 2_500.0 and not rep["blocked"] and rep["left_usd"] == 100.0
+    monkeypatch.setattr(rb, "day_pnl", lambda now_: {"auto:reversal": -2_600.0})
+    assert rb.compute(now)["blocked"]
+    monkeypatch.setattr(rb, "DAY_STOP_PCT", 0.0)                       # 0: the stop is the budget, as before
+    rep = rb.compute(now)
+    assert rep["stop_usd"] == 11_000.0 and not rep["blocked"]
