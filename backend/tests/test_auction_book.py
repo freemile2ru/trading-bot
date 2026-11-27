@@ -11,7 +11,7 @@ from test_auction_levels import _bars                       # noqa: E402
 
 from experiments import auction, books                      # noqa: E402
 from storage import state as kv                             # noqa: E402
-from trading import book_switches, monitor                  # noqa: E402
+from trading import auction_levels as AL, book_switches, monitor                  # noqa: E402
 from trading.paper_trader import PaperWallet                # noqa: E402
 
 
@@ -254,7 +254,7 @@ def test_the_live_rule_is_next_open_without_the_chase_gate_and_the_shadows_keep_
         return
     assert auction.VARIANT["entry"] == "next_open" and auction.MAX_FROM_OPEN_PCT == 0 and auction.CHASE_GATE_PCT == 2.0
     v = auction.VARIANTS_FORWARD
-    assert set(v) == {"base", "grade6", "next_open", "chase_gate"}
+    assert set(v) == {"base", "grade6", "next_open", "chase_gate", "live"}
     assert v["base"]["entry"] == "retest" and v["grade6"]["entry"] == "retest" and v["grade6"]["min_grade"] == 6
     assert v["next_open"]["entry"] == "next_open" and "max_from_open_pct" not in v["next_open"]
     assert v["chase_gate"]["entry"] == "retest" and v["chase_gate"]["max_from_open_pct"] == 2.0 and v["chase_gate"]["since"] == 1794268800.0
@@ -337,3 +337,71 @@ def test_the_forward_record_is_scored_while_the_book_is_paused_and_catches_up_mi
     assert len(rows) == 2 and {r["day"] for r in rows} == {day1_open.tz_convert(auction.ET).strftime("%Y-%m-%d")}
     asyncio.run(auction.tick(next_morning + 60))
     assert len(auction._variant_rows()) == 2                                 # once
+
+
+def test_the_us_stock_calendar_closes_holidays_and_shortens_half_days():
+    from datetime import date
+    from ops import calendar
+    assert calendar.us_stock_session(date(2026, 11, 26)) == ("closed", "Thanksgiving")
+    assert calendar.us_stock_session(date(2026, 11, 27))[0] == "early" and calendar.us_stock_session(date(2026, 12, 24))[0] == "early"
+    assert calendar.us_stock_session(date(2026, 7, 3)) == ("closed", "Independence Day")          # the 4th is a Saturday
+    assert calendar.us_stock_session(date(2026, 4, 3)) == ("closed", "Good Friday") and calendar.us_stock_session(date(2026, 11, 30)) is None
+    thanksgiving = pd.Timestamp("2026-11-26 11:00", tz="America/New_York").timestamp()
+    assert auction.session_today(thanksgiving)["closed"] and asyncio.run(auction.tick(thanksgiving)) == []
+    half = auction.session_today(thanksgiving + 86400)
+    assert half["closed"] is None and half["end"] == (13, 0) and half["cutoff"] == (11, 0)
+    assert auction.session_today(thanksgiving + 4 * 86400)["end"] == auction.SESSION_END
+
+
+def test_a_third_trade_the_same_direction_is_refused(book, monkeypatch):
+    # prod 2026-11-19: three shorts opened inside five minutes and stopped together (−$992)
+    w, prices = book
+    monkeypatch.setattr(auction, "MAX_SAME_SIDE", 2)
+    for sym, px in (("AAAUSDT", 50.0), ("BBBUSDT", 60.0)):
+        t = w.open_trade(symbol=sym, direction="long", entry_price=px, stop_loss=px * 0.98, take_profit_1=px * 1.05, take_profit_2=px * 1.05,
+                         notional_usd=100, timeframe="5m", leverage=1, oracle_confidence=0, oracle_reasoning="", hold_duration="")
+        assert not t.get("error")
+    df = _frame()
+    k = len(df) - 13
+    now = float(df.index[k + 2].timestamp()) + 300
+    asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 3], now))
+    asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 4], now + 300))
+    assert asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 5], now + 600)) is None
+    assert len(w.get_portfolio()["open_trades"]) == 2
+    assert "2 longs already open" in auction.status()["log"][0]["why"]
+
+
+def test_a_far_target_is_pulled_in_to_one_session_range_live_and_in_the_record(book, monkeypatch):
+    w, prices = book
+    df = _frame()
+    k = len(df) - 13
+    d = AL.session_frame(df.iloc[:k + 5], session_end=auction.SESSION_END)
+    rng = float(AL.session_range_pct(d)[-1])
+    assert 0 < rng < 0.05                                                    # day 1 ran 100 → 101: about 1%
+    now = float(df.index[k + 2].timestamp()) + 300
+    asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 3], now))
+    asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 4], now + 300))
+    st = auction._state("TESTUSDT")
+    st["entering"]["target"] = 130.0                                         # a round number 28% away
+    auction._set_state("TESTUSDT", st)
+    ev = asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 5], now + 600))
+    assert ev and ev["event"] == "opened"
+    t = w.get_portfolio()["open_trades"][0]
+    assert t["target_name"] == "CAP" and t["take_profit_1"] == pytest.approx(prices["px"] * (1 + rng), rel=1e-6)
+    # the simulator: the stop floor widens a tight stop, the cap pulls the target in, nothing else changes
+    base = AL.simulate(df, "TESTUSDT", min_grade=0)
+    live = AL.simulate(df, "TESTUSDT", min_grade=0, min_stop_pct=2.0, max_target_range=0.25)
+    assert base and len(live) >= 1
+    for t in live:
+        assert abs(t.entry - t.stop) / t.entry * 100 >= 2.0 - 1e-9 and abs(t.target / t.entry - 1) <= 0.25 * 0.05 + 1e-9
+
+
+def test_the_direction_cap_is_applied_to_the_days_scored_trades(monkeypatch):
+    monkeypatch.setattr(auction, "VARIANTS_FORWARD", {"live": {"max_same_side": 2}, "next_open": {}})
+    mk = lambda v, sym, d, a, b: {"variant": v, "symbol": sym, "direction": d, "entry_ts": a, "exit_ts": b}
+    rows = [mk("live", "A", "short", 100, 500), mk("live", "B", "short", 110, 400), mk("live", "C", "short", 120, 300),      # the third: refused
+            mk("live", "D", "long", 130, 200), mk("live", "C", "short", 450, 600),                                             # B has closed: taken
+            mk("next_open", "A", "short", 100, 500), mk("next_open", "B", "short", 110, 400), mk("next_open", "C", "short", 120, 300)]
+    out = auction.same_side_filter(rows)
+    assert [(r["symbol"], r["entry_ts"]) for r in out if r["variant"] == "live"] == [("A", 100), ("B", 110), ("D", 130), ("C", 450)]
+    assert sum(1 for r in out if r["variant"] == "next_open") == 3

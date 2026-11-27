@@ -53,6 +53,12 @@ def rule_since(book: str) -> float:
     if book == "cascade":
         from experiments import cascade
         return cascade.RULE_SINCE
+    if book.startswith("burst_"):                 # 2026-11-23: the dip book runs rule v2 from its own date; the others never changed
+        from experiments import burst
+        return float(burst.BOOKS.get(book, {}).get("since") or 0.0) if burst.BOOKS.get(book, {}).get("rule") else 0.0
+    if book == "auction":                         # 2026-11-27: target cap, direction cap, calendar — the "live" forward record starts the same day
+        from experiments import auction
+        return auction.RULE_SINCE
     if book.startswith("copy_"):                  # the base books and the variants alike: the caps and the sizing apply to every copy
         from experiments import copy_trading
         return copy_trading.RULE_SINCE

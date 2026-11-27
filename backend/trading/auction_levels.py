@@ -291,9 +291,22 @@ def second_levels(r: pd.Series) -> tuple[tuple[float, str], tuple[float, str]]:
     return up, dn
 
 
+RANGE_DAYS = 5
+
+
+def session_range_pct(d: pd.DataFrame) -> np.ndarray:
+    """Per bar of a session_frame: the mean (high − low) / close of the last RANGE_DAYS COMPLETED cash sessions, as a
+    fraction — how far a normal session travels end to end. NaN until one session is complete."""
+    s = d[d["in_session"]]
+    day = s.groupby("tday").agg(h=("high", "max"), lo=("low", "min"), c=("close", "last"))
+    r = ((day["h"] - day["lo"]) / day["c"]).rolling(RANGE_DAYS, min_periods=1).mean().shift(1)
+    return d["tday"].map(r).astype(float).values
+
+
 def simulate(df5: pd.DataFrame, symbol: str, min_grade: int = MIN_GRADE, flat_at_end: bool = FLAT_AT_SESSION_END,
              min_target_bps: float = 0.0, cont_only: bool = False, min_rr: float = 0.0,
-             entry: str = "next_open", target_mode: str = "next", trail: bool = False, max_from_open_pct: float | None = None) -> list[Trade]:
+             entry: str = "next_open", target_mode: str = "next", trail: bool = False, max_from_open_pct: float | None = None,
+             min_stop_pct: float | None = None, max_target_range: float | None = None) -> list[Trade]:
     """Walk the closed bars, one trade at a time, exactly as the study sequences acceptance → confirmation → entry → exit.
 
     The replay found the study's targets sit a dozen basis points away on index perps — inside the costs. The filters
@@ -308,8 +321,12 @@ def simulate(df5: pd.DataFrame, symbol: str, min_grade: int = MIN_GRADE, flat_at
       target_mode="second" aim at the level beyond the nearest one (the nearest is often inside the costs)
       trail=True          once the trade is +1R, the stop follows the 5m EMA20 (closes through it exit the trade)
       max_from_open_pct   the live book's chase gate (experiments/auction, 2026-11-05): no acceptance once price is this far
-                          from the session's open in the trade's direction; None takes every acceptance"""
+                          from the session's open in the trade's direction; None takes every acceptance
+      min_stop_pct        the live book's stop floor (trading/stop_floor, 2026-11-20): a stop nearer than this % is widened to it
+      max_target_range    the live book's target cap (2026-11-27): a target further than this many average session ranges
+                          from the entry is pulled in to that distance"""
     d = session_frame(df5)
+    rng = session_range_pct(d) if max_target_range else None
     session_open = d["open"].where(d["in_session"]).groupby(d["tday"]).transform("first")
     trades: list[Trade] = []
     pending: dict | None = None            # accepted, waiting for the confirmation bar
@@ -366,9 +383,15 @@ def simulate(df5: pd.DataFrame, symbol: str, min_grade: int = MIN_GRADE, flat_at
             if px is not None:
                 entering = None
                 if r["in_session"]:
+                    s_ = 1 if e["direction"] == "long" else -1
+                    target, target_name = e["target"], e["target_name"]
+                    if min_stop_pct and abs(px - stop) / px * 100 < min_stop_pct:
+                        stop = px * (1 - s_ * min_stop_pct / 100)
+                    if rng is not None and np.isfinite(rng[i]) and abs(target / px - 1) > max_target_range * rng[i]:
+                        target, target_name = px * (1 + s_ * max_target_range * rng[i]), "CAP"
                     t = Trade(symbol=symbol, direction=e["direction"], level_name=e["level_name"], level=e["level"], accept_ts=e["accept_ts"],
-                              confirm_ts=e["confirm_ts"], entry_ts=ts, entry=px, stop=stop, target=e["target"],
-                              target_name=e["target_name"], grade=e["grade"], context={**e["context"], "entry_mode": entry, "trailing": False})
+                              confirm_ts=e["confirm_ts"], entry_ts=ts, entry=px, stop=stop, target=target,
+                              target_name=target_name, grade=e["grade"], context={**e["context"], "entry_mode": entry, "trailing": False})
                     if (t.direction == "long" and t.stop < t.entry < t.target) or (t.direction == "short" and t.target < t.entry < t.stop):
                         open_trade = t
         if pending is not None:

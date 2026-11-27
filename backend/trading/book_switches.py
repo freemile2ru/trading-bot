@@ -132,11 +132,12 @@ BOOKS = [
                     "later for 4 hours with a 15% disaster stop. The spike lab's post-hoc line (+165 bps a trade, negative median: "
                     "a few runners carry it) — a forward test from 2026-11-06, judged on its own 40 trades.",
      "off_means": "No new legs; open ones run to their 4 hours or the disaster stop."},
-    {"name": "burst_dip", "label": "Burst · buy the dip (+60m, 4h)", "kind": "experiment",
-     "description": "After a ≥5% five-minute down-burst (same filter), long 60 minutes later for 4 hours with a 15% disaster stop. "
-                    "The spike lab's healthiest line (+112 bps a trade, median +44, both halves positive) and the cascade book's rule "
-                    "on a wider universe — a forward test from 2026-11-06, judged on its own 40 trades.",
-     "off_means": "No new legs; open ones run to their 4 hours or the disaster stop."},
+    {"name": "burst_dip", "label": "Burst · buy the dip (calm coins, +60m, 24h)", "kind": "experiment",
+     "description": "Rule v2 from 2026-11-23: after a five-minute fall of ≥ 1.5% and ≥ 5σ on 3× volume in a CALM coin (normal five-minute "
+                    "move ≤ 0.4% — the large names), long 60 minutes later for 24 hours with a 15% disaster stop. The first rule (any ≥ 5% "
+                    "down-burst, 4 hours) was flat after 55 trades; on 120 days of history this one made +1.2% and +1.3% a trade in the "
+                    "two parts with 62% won (research/burst_adapt_lab.py), not yet proven — judged on its own 40 v2 trades.",
+     "off_means": "No new legs; open ones run to their expiry or the disaster stop."},
     {"name": "burst_down", "label": "Burst · ride the down-burst (+15m, 4h, short)", "kind": "experiment",
      "description": "The short mirror of burst_up (2026-11-17): after a ≥5% five-minute down-burst on one of the 40 most-traded crypto "
                     "perps, short 15 minutes later for 4 hours with a 15% disaster stop. Not in the spike lab — a pure forward test, "

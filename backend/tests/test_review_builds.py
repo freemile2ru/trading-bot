@@ -24,7 +24,8 @@ def test_no_book_takes_more_than_half_the_day(monkeypatch):
 
 def test_the_burst_books_hold_four_hours_unless_a_book_says_otherwise():
     assert "burst_up_24h" not in burst.BOOKS                                            # built and withdrawn 2026-11-16 (the independent review)
-    assert all(cfg.get("hold_h", burst.HOLD_H) == 4.0 for cfg in burst.BOOKS.values())
+    assert all(cfg.get("hold_h", burst.HOLD_H) == 4.0 for name, cfg in burst.BOOKS.items() if name != "burst_dip")
+    assert burst.BOOKS["burst_dip"]["hold_h"] == 24.0 and burst.BOOKS["burst_dip"]["trigger"] == "calm"   # 2026-11-23: the calm-coin dip, held a day (rule v2)
 
 
 def test_a_weekly_leg_with_an_atr_gets_the_trail_shadow(monkeypatch):

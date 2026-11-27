@@ -112,6 +112,37 @@ VARIANTS_FORWARD = {"base": {**_RETEST, "label": "retest · grade ≥ 7 · targe
                     "chase_gate": {**_RETEST, "max_from_open_pct": CHASE_GATE_PCT, "since": 1794268800.0,
                                    "label": "retest · grade ≥ 7 · target ≥ 50 bps · ≤ %g%% from the open (the live gate 11-10 → 11-17)" % CHASE_GATE_PCT}}
 VARIANTS_SINCE = 1794009600.0                                     # 2026-11-07 00:00 UTC (chase_gate: 2026-11-10)
+# 2026-11-27, the review of both ledgers (the user: "yeah build all 4"). Prod: 10 trades, −$1,886; local: 4, −$202; the
+# forward next-open record +5.1% over 50 trades and −5.3% without its two best. Four things the live book did that its
+# record could not see, or that no rule covered:
+#   far targets      "second level" targets 15–21% away (a round number, last week's high) that no session reaches: a target
+#                    further than MAX_TARGET_RANGE average session ranges from the entry is pulled in to that distance
+#   one direction    on 11-19 prod opened three shorts inside five minutes and all three stopped together (−$992): at most
+#                    MAX_SAME_SIDE open trades a direction — the four names are one Nasdaq bet
+#   holidays         the book traded Thanksgiving on perp-only liquidity: nothing on a NYSE holiday, and on a 13:00 ET
+#                    half day the session ends then and entries stop EARLY_CUTOFF_H hours before (ops/calendar.us_stock_session)
+#   the record       the "live" arrangement scores the rule the book runs — next open, the 2% stop floor (trading/stop_floor,
+#                    live since 11-20), the target cap, the direction cap, the calendar. Not in it: the wallet's profit lock
+#                    and the live price at entry. The book's verdict counts trades from RULE_SINCE (trading/verdicts.rule_since).
+MAX_TARGET_RANGE = float(os.getenv("AUCTION_MAX_TARGET_RANGE", "1.0"))
+MAX_SAME_SIDE = int(os.getenv("AUCTION_MAX_SAME_SIDE", "2"))
+EARLY_END, EARLY_CUTOFF_H = (13, 0), 2
+RULE_SINCE = 1795824000.0                                         # 2026-11-28 00:00 UTC
+VARIANTS_FORWARD["live"] = {**VARIANT, "entry": "next_open", "min_stop_pct": "floor", "max_target_range": MAX_TARGET_RANGE, "max_same_side": MAX_SAME_SIDE,
+                            "since": RULE_SINCE, "label": "the live rule from 11-27: next open · grade ≥ 7 · 2%% stop floor · target ≤ %g session range · ≤ %d a side"
+                                                          % (MAX_TARGET_RANGE, MAX_SAME_SIDE)}
+
+
+def session_today(now: float) -> dict:
+    """The book's session on the New York day of `now`: {"closed": reason | None, "end": (h, m), "cutoff": (h, m)}."""
+    from ops import calendar
+    day = datetime.fromtimestamp(now, ET).date()
+    kind = calendar.us_stock_session(day)
+    if kind and kind[0] == "closed":
+        return {"closed": f"US stock market closed ({kind[1]})", "end": SESSION_END, "cutoff": ENTRY_CUTOFF}
+    if kind and kind[0] == "early" and _m(EARLY_END) < _m(SESSION_END):
+        return {"closed": None, "end": EARLY_END, "cutoff": min(ENTRY_CUTOFF, (EARLY_END[0] - EARLY_CUTOFF_H, EARLY_END[1])), "early": kind[1]}
+    return {"closed": None, "end": SESSION_END, "cutoff": ENTRY_CUTOFF}
 HISTORY_DAYS = 10                      # enough closed 30-minute candles for the HTF ATR and a prior week for its levels
 BAR_S = 300
 ENTRY_LATE_S = float(os.getenv("AUCTION_ENTRY_LATE_S", "150"))   # an entry is taken only this soon after its bar closed; later it is logged as missed
@@ -205,6 +236,10 @@ async def step(sym: str, df: pd.DataFrame, now: float, mode: str = "live") -> di
     if st.get("bar") == bar_key:
         return None                                              # this closed bar is already decided
     st["bar"] = bar_key
+    ses = session_today(float(bar_key))
+    if minute >= _m(ses["end"]):
+        r = r.copy()
+        r["in_session"] = False                                  # a half day: the session is over at 13:00 ET
     w = books.WALLETS[BOOK]
     open_trades = w.get_portfolio()["open_trades"]
     mine = next((t for t in open_trades if t["symbol"] == sym), None)
@@ -244,7 +279,10 @@ async def step(sym: str, df: pd.DataFrame, now: float, mode: str = "live") -> di
             _log({"ts": now, "sym": sym, "event": "missed", "level": entering["level_name"],
                   "why": f"the entry bar was read {max(0.0, now - bar_key - BAR_S) / 60:.0f} min after it closed (limit {ENTRY_LATE_S / 60:g})"})
         elif take and r["in_session"] and len(open_trades) < MAX_OPEN and book_switches.enabled(BOOK) and books.ENABLED:
-            why = "after the %02d:%02d ET entry cutoff" % ENTRY_CUTOFF if minute >= _m(ENTRY_CUTOFF) else gates(sym, now)
+            same = sum(1 for t in open_trades if t["direction"] == entering["direction"])
+            why = ("after the %02d:%02d ET entry cutoff" % ses["cutoff"] if minute >= _m(ses["cutoff"])
+                   else f"{same} {entering['direction']}s already open (at most {MAX_SAME_SIDE} a direction)" if MAX_SAME_SIDE and same >= MAX_SAME_SIDE
+                   else gates(sym, now))
             if why:
                 _log({"ts": now, "sym": sym, "event": "gated", "why": why, "level": entering["level_name"]})
             else:
@@ -252,6 +290,10 @@ async def step(sym: str, df: pd.DataFrame, now: float, mode: str = "live") -> di
                 equity = w.get_portfolio()["total_equity"]
                 notional, lev = _size(equity, px, entering["stop"])
                 sd = 1 if entering["direction"] == "long" else -1
+                rng = float(AL.session_range_pct(d)[i]) if MAX_TARGET_RANGE else float("nan")
+                if np.isfinite(rng) and abs(entering["target"] / px - 1) > MAX_TARGET_RANGE * rng:
+                    entering["target"], entering["target_name"] = px * (1 + sd * MAX_TARGET_RANGE * rng), "CAP"      # no session travels further
+                    entering["target_bps"] = round(MAX_TARGET_RANGE * rng * 1e4, 1)
                 good = (entering["stop"] < px < entering["target"]) if sd > 0 else (entering["target"] < px < entering["stop"])
                 ran = (px / float(r["close"]) - 1) * 1e4 * sd                    # how far the live price has run on past the bar's close
                 atr = float(r["atr"]) if r.get("atr") is not None and np.isfinite(r["atr"]) else 0.0
@@ -278,13 +320,13 @@ async def step(sym: str, df: pd.DataFrame, now: float, mode: str = "live") -> di
                               "level": entering["level_name"]})
                     notional = min(room["notional"], notional)
                     from ops import calendar
-                    end_et = datetime.fromtimestamp(now, ET).replace(hour=SESSION_END[0], minute=SESSION_END[1], second=0, microsecond=0)
+                    end_et = datetime.fromtimestamp(now, ET).replace(hour=ses["end"][0], minute=ses["end"][1], second=0, microsecond=0)
                     t = w.open_trade(symbol=sym, direction=entering["direction"], entry_price=px, stop_loss=entering["stop"],
                                      take_profit_1=entering["target"], take_profit_2=entering["target"], notional_usd=notional, timeframe="5m",
                                      leverage=lev, oracle_confidence=0,
                                      oracle_reasoning=f"auction: accepted {entering['level_name']} @ {entering['level']:.4g}, grade {entering['grade']}/8, "
                                                       f"target {entering['target_name']} @ {entering['target']:.4g} ({entering['target_bps']:.0f} bps)",
-                                     hold_duration="to the next level, the stop or %02d:%02d ET" % SESSION_END,
+                                     hold_duration="to the next level, the stop or %02d:%02d ET" % ses["end"],
                                      extra={"strategy": BOOK, "exit_policy": "manual", "shadows": False, "claude_verdict": "skipped", "entry_type": "market", "coin_cap": room["why"],
                                             "level_name": entering["level_name"], "level_px": entering["level"], "target_name": entering["target_name"],
                                             "entry_slot": "first_hour" if minute < _m(FIRST_HOUR_END) else "later",
@@ -331,7 +373,7 @@ async def step(sym: str, df: pd.DataFrame, now: float, mode: str = "live") -> di
         _set_state(sym, st)
         return out
     # 4. acceptance on this bar — in the session, before the entry cutoff, at a level the book trades
-    if r["in_session"] and minute < _m(ENTRY_CUTOFF):
+    if r["in_session"] and minute < _m(ses["cutoff"]):
         buf = r["close"] * AL.BUFFER_BPS / 1e4
         prev_c = float(d["close"].iloc[i - 1])
         ups = [(r[n], n) for n in AL.UP_LEVELS if n not in SKIP_LEVELS and np.isfinite(r[n]) and r["close"] > r[n] + buf and prev_c <= r[n] + buf]
@@ -368,14 +410,19 @@ def variant_trades_for_day(df: pd.DataFrame, sym: str, day_et: str) -> list[dict
     """One session day's trades under each forward arrangement: the study's sequence on the real bars, through the book's
     gates that the simulator does not know (levels the book does not trade, the entry cutoff), costed both ways."""
     out = []
+    day0 = datetime.strptime(day_et, "%Y-%m-%d").replace(tzinfo=ET).timestamp()
+    ses = session_today(day0 + 12 * 3600)
     for name, v in VARIANTS_FORWARD.items():
-        if v.get("since") and datetime.strptime(day_et, "%Y-%m-%d").replace(tzinfo=ET).timestamp() < v["since"]:
+        if v.get("since") and day0 < v["since"]:
             continue                                                 # registered after this day: not scored on it
+        if ses["closed"] and day0 >= RULE_SINCE - 86400:
+            continue                                                 # a NYSE holiday is no session for any arrangement (from 2026-11-27)
         if v.get("entry") == "trend_day":
             trades = AL.simulate_trend_day(df, sym, min_target_bps=v["min_target_bps"])
         else:
             trades = AL.simulate(df, sym, min_grade=v["min_grade"], min_target_bps=v["min_target_bps"],
-                                 entry=v.get("entry", "next_open"), target_mode=v.get("target_mode", "next"), max_from_open_pct=v.get("max_from_open_pct"))
+                                 entry=v.get("entry", "next_open"), target_mode=v.get("target_mode", "next"), max_from_open_pct=v.get("max_from_open_pct"),
+                                 min_stop_pct=_floor_pct() if v.get("min_stop_pct") == "floor" else v.get("min_stop_pct"), max_target_range=v.get("max_target_range"))
         for t in trades:
             if t.exit is None:
                 continue
@@ -383,7 +430,7 @@ def variant_trades_for_day(df: pd.DataFrame, sym: str, day_et: str) -> list[dict
             if et.strftime("%Y-%m-%d") != day_et or t.level_name in SKIP_LEVELS:
                 continue
             minute = _m((et.hour, et.minute))
-            if minute >= _m(ENTRY_CUTOFF):
+            if minute >= _m(ses["cutoff"] if name == "live" else ENTRY_CUTOFF):
                 continue
             out.append({"variant": name, "symbol": sym, "day": day_et, "direction": t.direction, "level": t.level_name, "grade": t.grade,
                         "target": t.target_name, "entry_ts": float(t.entry_ts.timestamp()),
@@ -392,6 +439,26 @@ def variant_trades_for_day(df: pd.DataFrame, sym: str, day_et: str) -> list[dict
                         "pnl_pct": round(t.pnl_pct, 4), "net_pct": round(t.pnl_pct - 2 * VARIANT_COST_BPS / 100, 4),
                         "r": round(t.r, 3) if t.r is not None else None,
                         "slot": "first_hour" if minute < _m(FIRST_HOUR_END) else "later"})
+    return out
+
+
+def _floor_pct() -> float:
+    from trading import stop_floor
+    return float(stop_floor.min_pct("stocks"))
+
+
+def same_side_filter(rows: list[dict]) -> list[dict]:
+    """One day's scored trades with the direction cap applied to the arrangements that carry it: in entry order, a trade
+    is dropped while max_same_side trades of its arrangement and direction are still open (the per-symbol simulator
+    cannot see the other three names)."""
+    out, kept = [], {}
+    for r in sorted(rows, key=lambda r: r["entry_ts"]):
+        cap = VARIANTS_FORWARD.get(r["variant"], {}).get("max_same_side")
+        mine = kept.setdefault((r["variant"], r["direction"]), [])
+        if cap and sum(1 for k in mine if (k["exit_ts"] or float("inf")) > r["entry_ts"]) >= cap:
+            continue
+        mine.append(r)
+        out.append(r)
     return out
 
 
@@ -418,19 +485,24 @@ async def variants_pass(now: float | None = None) -> int:
         return 0
     seen = {(r["variant"], r["symbol"], r["entry_ts"]) for r in rows}
     added, failed = 0, 0
+    fresh: dict[str, list[dict]] = {d: [] for d in todo}
     for sym in SYMBOLS:
         try:
             df = await bars(sym, now)
             for day in todo:
-                for r in variant_trades_for_day(df, sym, day):
-                    key = (r["variant"], r["symbol"], r["entry_ts"])
-                    if key not in seen:
-                        rows.append(r)
-                        seen.add(key)
-                        added += 1
+                fresh[day] += variant_trades_for_day(df, sym, day)
         except Exception as e:
             failed += 1
             logger.warning("Auction variants %s failed for %s: %s", sym, todo, e)
+    if failed:
+        return 0                                                  # all four names or nothing: the direction cap needs the whole day
+    for day in todo:
+        for r in same_side_filter(fresh[day]):
+            key = (r["variant"], r["symbol"], r["entry_ts"])
+            if key not in seen:
+                rows.append(r)
+                seen.add(key)
+                added += 1
     rows.sort(key=lambda r: r["entry_ts"])
     kv.set_sync(_k("variants"), rows[-VARIANTS_KEEP:], 180 * 86400)
     if not failed:                                                # a symbol that failed is retried next minute; `seen` keeps the retry from double-counting
@@ -477,7 +549,16 @@ async def tick(now: float | None = None) -> list[dict]:
         return []
     et = datetime.fromtimestamp(now, ET)
     hm = (et.hour, et.minute)
-    if not (AL.SESSION_OPEN <= hm < (SESSION_END[0], SESSION_END[1] + 5)) or et.weekday() >= 5:
+    ses = session_today(now)
+    if ses["closed"]:
+        return []
+    if ses.get("early"):                                          # a trade opened before this rule, or before a restart: out at the early close
+        end_ts = et.replace(hour=ses["end"][0], minute=ses["end"][1], second=0, microsecond=0).timestamp()
+        w = books.WALLETS[BOOK]
+        for t in w.get_portfolio()["open_trades"]:
+            if (t.get("expires_at") or 0) > end_ts:
+                w.annotate(t["id"], expires_at=end_ts)
+    if not (AL.SESSION_OPEN <= hm < (ses["end"][0], ses["end"][1] + 5)) or et.weekday() >= 5:
         return []
     out = []
     for sym in SYMBOLS:

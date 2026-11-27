@@ -247,3 +247,67 @@ async def page(now: float | None = None) -> dict:
             "earnings_refreshed_at": cached.get("at"), "earnings_tickers": sorted(_tickers()),
             "settings": {"before_min": MACRO_BEFORE_MIN, "after_min": MACRO_AFTER_MIN, "earnings_days": EARNINGS_DAYS,
                          "near_h": NEAR_H, "near_earnings_days": NEAR_EARNINGS_DAYS, "lookahead_days": EARNINGS_LOOKAHEAD_DAYS}}
+
+
+# ── US stock sessions (2026-11-27) ───────────────────────────────────────────────────────────────────────────────────
+# The stock perps trade every day on Binance; the stocks do not. The Mentor book took a trade on Thanksgiving 2026 on
+# perp-only liquidity, with its levels built from a session that never happened.
+def _nth(year: int, month: int, weekday: int, n: int):
+    from datetime import date, timedelta
+    d = date(year, month, 1)
+    d += timedelta(days=(weekday - d.weekday()) % 7)
+    return d + timedelta(weeks=n - 1)
+
+
+def _last(year: int, month: int, weekday: int):
+    from datetime import date, timedelta
+    d = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+    return d - timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _easter(year: int):
+    from datetime import date
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 19 * l) // 433
+    month = (h + l - 7 * m + 90) // 25
+    return date(year, month, (h + l - 7 * m + 33 * month + 19) % 32)
+
+
+def _observed(d):
+    from datetime import timedelta
+    return d - timedelta(days=1) if d.weekday() == 5 else d + timedelta(days=1) if d.weekday() == 6 else d
+
+
+def us_stock_holidays(year: int) -> dict:
+    """NYSE full closures of `year`, by rule: {date: name}."""
+    from datetime import date, timedelta
+    out = {_observed(date(year, 1, 1)): "New Year's Day", _nth(year, 1, 0, 3): "Martin Luther King Jr. Day", _nth(year, 2, 0, 3): "Presidents' Day",
+           _easter(year) - timedelta(days=2): "Good Friday", _last(year, 5, 0): "Memorial Day", _observed(date(year, 6, 19)): "Juneteenth",
+           _observed(date(year, 7, 4)): "Independence Day", _nth(year, 9, 0, 1): "Labor Day", _nth(year, 11, 3, 4): "Thanksgiving",
+           _observed(date(year, 12, 25)): "Christmas"}
+    if date(year + 1, 1, 1).weekday() == 5:
+        out.pop(_observed(date(year + 1, 1, 1)), None)             # a Saturday New Year is not observed on the Friday before
+    return {d: n for d, n in out.items() if d.year == year}
+
+
+def us_stock_session(day) -> tuple[str, str] | None:
+    """("closed", name) on a NYSE holiday, ("early", name) on a 13:00 ET close (the day after Thanksgiving, Christmas Eve,
+    July 3rd when the 4th is a weekday), None on a normal day. `day` is a date in New York."""
+    from datetime import date, timedelta
+    hol = us_stock_holidays(day.year)
+    if day in hol:
+        return "closed", hol[day]
+    if day.weekday() >= 5:
+        return None
+    if day == _nth(day.year, 11, 3, 4) + timedelta(days=1):
+        return "early", "the day after Thanksgiving"
+    if day == date(day.year, 12, 24):
+        return "early", "Christmas Eve"
+    if day == date(day.year, 7, 3) and date(day.year, 7, 4).weekday() < 5:
+        return "early", "the day before Independence Day"
+    return None

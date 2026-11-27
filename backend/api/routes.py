@@ -695,6 +695,13 @@ async def composite_tick_now():
     return {"tick": await composite.tick(), "status": await asyncio.to_thread(composite.status)}
 
 
+@router.get("/regime-side")
+async def regime_side_report():
+    """Trend or range: the side the burst books may take, and what the refused entries would have made."""
+    from trading import regime_side
+    return await regime_side.report()
+
+
 @router.get("/auction")
 async def auction_page():
     """The mentor's system on its own page: the levels and context per instrument, where the book stands in the

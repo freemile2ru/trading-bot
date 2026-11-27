@@ -27,6 +27,25 @@ The rule, as the lab ran it:
              plain manual policy locally so the forward record is the lab's rule and nothing else. Every exit policy
              (trail, the protect family, the profit lock) is shadowed beside each entry from 2026-11-07, so the
              40-trade verdict can say whether a trailed exit would have beaten hold-to-expiry without changing the rule.
+
+2026-11-23, the dip book adapted (the user, on the flat forward record: "instead of retiring the strategy can't we research
+on root causes and adapt it?" … "go ahead"). The record to that day: burst_up 66 trades +$46 (−$402 without its two best),
+burst_dip 55 trades −$74, the short mirrors +$112 and +$287 on 18–19 trades in one falling week; none of the 158 trades was
+in a large coin and one coin was 28 of them. research/burst_adapt_lab.py (100 coins, 120 days of 5-minute bars, 792 bursts
+in the books' universe; the first 60% of the days to look, the rest to confirm) found:
+  the burst itself    after the coin's own average drift is taken out, the return after a 5% burst is zero at 4, 24 and 48
+                      hours in both parts; ten coins are 63% of all bursts
+  seven adaptations   the stop (none / 8 / 15 / 25%), BTC's regime, the coin's volume rank, first vs repeated bursts, the
+                      burst's size: nothing holds in both parts; the short mirrors lose on the longer history
+  what did hold       buying the dip in CALM coins and holding a day: a five-minute fall of at least 1.5% and 5σ, on 3×
+                      volume, in a coin whose normal five-minute move is ≤ 0.4% — 271 and 315 dips across 55 coins, long
+                      60 minutes later for 24 hours: +1.21% and +1.31% a trade after costs (median +0.77% / +1.87%, 62%
+                      won in both; with the 15% stop +1.04% / +1.27%). The same dips held 4 hours: −0.3% / −0.1%. The
+                      t on daily means is 1.8 and 0.8 — dips cluster on a few crash days — so this is a second forward
+                      test, not a finding.
+So burst_dip runs rule v2 from DIP_V2_SINCE: its own trigger (calm_trigger), a 24-hour hold, everything else as before; its
+verdict counts only v2 trades (trading/verdicts.rule_since). burst_up keeps its rule and gains a cap of COIN_WEEK_CAP entries
+a coin a week, so one coin cannot be the book. The two short books are unchanged until their 40 trades.
 """
 from __future__ import annotations
 
@@ -43,8 +62,9 @@ from trading import book_switches, monitor
 logger = logging.getLogger("experiments.burst")
 
 BOOKS: dict[str, dict] = {
-    "burst_up": {"bursts": 1, "delay_min": 15, "label": "Burst · ride the up-burst (+15m, 4h)"},
-    "burst_dip": {"bursts": -1, "delay_min": 60, "label": "Burst · buy the dip (+60m, 4h)"},
+    "burst_up": {"bursts": 1, "delay_min": 15, "coin_week_cap": True, "label": "Burst · ride the up-burst (+15m, 4h)"},
+    "burst_dip": {"bursts": -1, "delay_min": 60, "trigger": "calm", "hold_h": 24.0, "rule": "v2", "since": 1795459800.0,
+                  "label": "Burst · buy the dip (calm coins, +60m, 24h)"},
     # 2026-11-17 (the user: "can we create a short equivalent for them? then based on the market trend you can switch"): the
     # two rules mirrored to the short side, registered before their first trade, each judged on its own 40 trades. The
     # spike lab never split these lines out, so they are pure forward tests; every leg carries btc24_pct at entry so the
@@ -65,6 +85,11 @@ LEVERAGE = 2
 UNIVERSE_N = int(os.getenv("BURST_UNIVERSE", "40"))
 LATE_S = 600
 RULE_SINCE = 1793980800.0                                     # 2026-11-06 16:00 UTC: registered before the first trade
+DIP_V2_SINCE = BOOKS["burst_dip"]["since"]                    # 2026-11-23 18:50 UTC: the calm-coin dip, held a day; earlier trades stay on record, out of the verdict
+CALM_THR_PCT = float(os.getenv("BURST_CALM_THR_PCT", "1.5"))  # the calm trigger: a fall of at least this much…
+CALM_SIGMA_X = float(os.getenv("BURST_CALM_SIGMA_X", "5"))    # …and this many of the trailing day's five-minute sigmas…
+CALM_MAX_SIGMA_PCT = float(os.getenv("BURST_CALM_MAX_SIGMA_PCT", "0.4"))   # …in a coin whose five-minute sigma is at most this (a large, calm coin)
+COIN_WEEK_CAP = int(os.getenv("BURST_COIN_WEEK_CAP", "2"))    # entries a coin a rolling week, for the books that carry coin_week_cap
 PENDING_KEY = kv.key("burst", "pending")
 UNIVERSE_KEY = kv.key("burst", "universe")
 FAPI = "https://fapi.binance.com/fapi/v1"
@@ -130,6 +155,31 @@ def trigger(df: pd.DataFrame) -> dict | None:
     return {"dir": 1 if move > 0 else -1, "move_pct": round(move * 100, 2), "sigma_x": round(abs(move) / sigma, 1), "vol_x": round(vol / vmed, 1)}
 
 
+def calm_trigger(df: pd.DataFrame) -> dict | None:
+    """The dip book's v2 test (2026-11-23): a five-minute FALL of ≥ CALM_THR_PCT and ≥ CALM_SIGMA_X sigmas on ≥ VOL_X × volume,
+    in a coin whose trailing-day five-minute sigma is ≤ CALM_MAX_SIGMA_PCT. Up-moves and wild coins are not its business."""
+    if len(df) < WINDOW // 2 + 6:
+        return None
+    c = df["c"]
+    ret5 = c / c.shift(5) - 1
+    sigma = float(ret5.iloc[:-1].rolling(WINDOW, min_periods=WINDOW // 2).std().iloc[-1])
+    vol5 = df["v"].rolling(5).sum()
+    vmed = float(vol5.iloc[:-1].rolling(WINDOW, min_periods=WINDOW // 2).median().iloc[-1])
+    move, vol = float(ret5.iloc[-1]), float(vol5.iloc[-1])
+    if not (sigma == sigma and vmed == vmed) or sigma <= 0 or vmed <= 0 or sigma > CALM_MAX_SIGMA_PCT / 100:
+        return None
+    if move > -CALM_THR_PCT / 100 or -move < CALM_SIGMA_X * sigma or vol < VOL_X * vmed:
+        return None
+    return {"dir": -1, "move_pct": round(move * 100, 2), "sigma_x": round(-move / sigma, 1), "vol_x": round(vol / vmed, 1), "sigma_pct": round(sigma * 100, 3)}
+
+
+def coin_week_count(w, symbol: str, now: float) -> int:
+    """How many legs this wallet opened in `symbol` over the last seven days, open ones included."""
+    from experiments.composite import _ts
+    rows = w.get_portfolio()["open_trades"] + w.all_trades()["closed"]
+    return sum(1 for t in rows if t.get("symbol") == symbol and now - _ts(t.get("opened_at")) <= 7 * 86400)
+
+
 def pending() -> list[dict]:
     return list(kv.get_sync(PENDING_KEY) or [])
 
@@ -156,16 +206,24 @@ async def tick(now: float | None = None) -> list[dict]:
         if not len(df) or _last_eval.get(sym) == int(df.index[-1]):
             continue
         _last_eval[sym] = int(df.index[-1])
+        closed_at = int(df.index[-1]) / 1000 + 60
+        calm = calm_trigger(df)                                            # the dip book's own trigger (v2, 2026-11-23), its own cooldown
+        if calm and "burst_dip" in active and ("burst_dip", sym) not in queued and not kv.get_sync(kv.key("burst", "cd_calm", sym)):
+            kv.set_sync(kv.key("burst", "cd_calm", sym), 1, COOLDOWN_MIN * 60)
+            queue.append({"book": "burst_dip", "symbol": sym, "trigger_ts": closed_at, "fire_at": closed_at + BOOKS["burst_dip"]["delay_min"] * 60, **calm})
+            logger.info("Calm-coin dip on %s: %+.2f%% in 5 min (%.1fσ of %.2f%%, %.1f× volume) — burst_dip queued for +%d min",
+                        sym, calm["move_pct"], calm["sigma_x"], calm["sigma_pct"], calm["vol_x"], BOOKS["burst_dip"]["delay_min"])
         hit = trigger(df)
         if not hit or kv.get_sync(kv.key("burst", "cd", sym)):
             continue
         kv.set_sync(kv.key("burst", "cd", sym), 1, COOLDOWN_MIN * 60)
-        closed_at = int(df.index[-1]) / 1000 + 60
         for book, rule in BOOKS.items():
-            if rule["bursts"] != hit["dir"] or book not in active or (book, sym) in queued:
+            if rule["bursts"] != hit["dir"] or rule.get("trigger") == "calm" or book not in active or (book, sym) in queued:
                 continue
             queue.append({"book": book, "symbol": sym, "trigger_ts": closed_at, "fire_at": closed_at + rule["delay_min"] * 60, **hit})
             logger.info("Burst on %s: %+.2f%% in 5 min (%.1fσ, %.1f× volume) — %s queued for +%d min", sym, hit["move_pct"], hit["sigma_x"], hit["vol_x"], book, rule["delay_min"])
+    from trading import regime_side as _rs
+    await _rs.tick(now)                                                    # score the entries the regime gate refused, once their hold has passed
     opened, keep = [], []
     for q in queue:
         if now < q["fire_at"]:
@@ -177,13 +235,23 @@ async def tick(now: float | None = None) -> list[dict]:
         mine = sum(1 for t in opened if t.get("strategy") == book)
         if now - q["fire_at"] > LATE_S or book not in active or q["symbol"] in held or len(held) + mine >= MAX_OPEN:
             continue                                                       # late, off, already held, or the wallet is full
+        if BOOKS[book].get("coin_week_cap") and COIN_WEEK_CAP > 0 and coin_week_count(w, q["symbol"], now) >= COIN_WEEK_CAP:
+            logger.info("%s %s skipped: %d legs in this coin already this week (cap %d)", book, q["symbol"], COIN_WEEK_CAP, COIN_WEEK_CAP)
+            continue
         price = await monitor.live_price(q["symbol"])
         if not price:
             keep.append(q)
             continue
         equity = w.get_portfolio()["total_equity"] or 1
         side = BOOKS[book].get("side", "long"); sgn = 1 if side == "long" else -1
-        if side == "short":
+        from trading import regime_side                                                    # 2026-11-27: up-trend → the long books, down-trend → the
+        reg = await regime_side.state(now)                                                 # short ones, a range → all four (trading/regime_side.py)
+        if regime_side.RULE != "off":
+            if not regime_side.allows(reg.get("state"), side):
+                logger.info("%s %s skipped: %s", book, q["symbol"],
+                            regime_side.refuse(book, q["symbol"], side, now, price, BOOKS[book].get("hold_h", HOLD_H), reg["why"], reg.get("state")))
+                continue
+        elif side == "short":
             from trading import short_gate                                                 # the short gate (2026-11-20): the burst is dropped, not kept
             gated = await short_gate.shorts_off(now)
             if gated:
@@ -196,13 +264,14 @@ async def tick(now: float | None = None) -> list[dict]:
             btc24 = None
         t = w.open_trade(symbol=q["symbol"], direction=side, entry_price=price, stop_loss=price * (1 - sgn * STOP_PCT / 100),
                          take_profit_1=price * 1.5 if sgn > 0 else price / 1.5, take_profit_2=price * 1.9 if sgn > 0 else price / 1.9, notional_usd=equity * LEG_PCT / 100,
-                         timeframe="4h", oracle_confidence=0, leverage=LEVERAGE,
+                         timeframe="1d" if BOOKS[book].get("hold_h", HOLD_H) >= 24 else "4h", oracle_confidence=0, leverage=LEVERAGE,
                          oracle_reasoning=f"{BOOKS[book]['label']}: {q['move_pct']:+.2f}% in 5 min ({q['sigma_x']}σ, {q['vol_x']}× volume), "
                                           f"entered {BOOKS[book]['delay_min']} min after", hold_duration=f"{BOOKS[book].get('hold_h', HOLD_H):g}h",
                          extra={"strategy": book, "exit_policy": "manual", "shadows": True, "claude_verdict": "skipped", "entry_type": "market",
                                 "near_event": __import__("ops.calendar", fromlist=["near_event"]).near_event(q["symbol"]),
                                 "burst_move_pct": q["move_pct"], "burst_sigma_x": q["sigma_x"], "burst_vol_x": q["vol_x"],
-                                "burst_trigger_ts": q["trigger_ts"], "entry_delay_min": BOOKS[book]["delay_min"], "rule": "v1", "btc24_pct": btc24})
+                                "burst_trigger_ts": q["trigger_ts"], "entry_delay_min": BOOKS[book]["delay_min"], "rule": BOOKS[book].get("rule", "v1"),
+                                "burst_sigma_pct": q.get("sigma_pct"), "btc24_pct": btc24, "regime_side": reg.get("state")})
         if t.get("error"):
             logger.info("Burst %s %s refused: %s", book, q["symbol"], t["error"])
             continue
@@ -215,6 +284,7 @@ async def tick(now: float | None = None) -> list[dict]:
 
 
 def config() -> dict:
-    return {"thr_pct": THR_PCT, "sigma_x": SIGMA_X, "vol_x": VOL_X, "cooldown_min": COOLDOWN_MIN, "hold_hours": HOLD_H, "leg_pct": LEG_PCT,
+    return {"calm": {"thr_pct": CALM_THR_PCT, "sigma_x": CALM_SIGMA_X, "max_sigma_pct": CALM_MAX_SIGMA_PCT, "since": DIP_V2_SINCE}, "coin_week_cap": COIN_WEEK_CAP,
+            "thr_pct": THR_PCT, "sigma_x": SIGMA_X, "vol_x": VOL_X, "cooldown_min": COOLDOWN_MIN, "hold_hours": HOLD_H, "leg_pct": LEG_PCT,
             "max_open": MAX_OPEN, "stop_pct": STOP_PCT, "universe_n": UNIVERSE_N, "rules": {b: {k: v for k, v in r.items()} for b, r in BOOKS.items()},
             "universe": list((kv.get_sync(UNIVERSE_KEY) or {}).get("symbols") or []), "pending": pending()}

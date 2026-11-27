@@ -34,7 +34,7 @@ LABELS = {
     "multi_factor": "Multi-factor basket (momentum + trend + funding)",
     "auction": "Auction levels (mentor's NQ system, stock & index perps)",
     "burst_up": "Burst · ride the up-burst (+15m, 4h)",
-    "burst_dip": "Burst · buy the dip (+60m, 4h)",
+    "burst_dip": "Burst · buy the dip (calm coins, +60m, 24h)",
     "burst_down": "Burst · ride the down-burst (+15m, 4h, short)",
     "burst_rip": "Burst · sell the rip (+60m, 4h, short)",
     "prop": "Prop · Propr Classic 1-Step $25K",

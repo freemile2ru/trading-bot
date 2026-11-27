@@ -11,6 +11,7 @@ os.environ["EXPERIMENTS_ENABLED"] = "false"   # side experiments fetch live pric
 os.environ["NEWS_ENABLED"] = "false"          # the news loop scrapes the web
 os.environ["AUTOTRADER_DAILY_MIN"] = "false"  # forces an entry when idle — tests opt in explicitly
 os.environ.setdefault("DAILY_RISK_STOP_PCT", "0")  # the day stop is the budget itself in tests unless one sets it
+os.environ.setdefault("BURST_REGIME", "off")      # the burst books' trend/range gate reads BTC days from the exchange: off in tests unless one sets it
 os.environ.setdefault("DAILY_RISK_PCT", "0")  # the daily risk budget re-sizes every book and lifts the caps — tests opt in explicitly
 os.environ.setdefault("SHORT_HEAT_PCT", "0")  # the shared short heat reads four books' wallets at every short — tests opt in explicitly
 os.environ.setdefault("LONG_REGIME", "off")    # the long regime reads BTC at every long — tests opt in explicitly
