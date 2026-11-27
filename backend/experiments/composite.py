@@ -37,6 +37,16 @@ left on the floor, none at its own stop; held to the stop or 72h instead, the fo
                 same window and its equity never went past the 5% drawdown floor; otherwise the 1% floor stays.
   the controls  the book joins experiments/control.py, so "held instead" is recorded per leg.
 The state field is still called sod_balance (the page and the stored state read it); it holds equity from this date.
+
+2026-11-25 → 27, the stock shorts (the user: "We recorded a lot of losses yesterday can you research to see why and make
+sure this doesn't happen again"). Of the book's −$1,254 over the three days, −$905 was three stock-copy shorts (SOXL
+−$523 in 40 minutes, CRWV −$218, PLTR −$164) taken as US stocks turned up 3-5% (SOXL, a 3× fund, +21% in four hours).
+Each was sized at the book's 1% ($500) — three to four times what the copy book itself risked on the same trade ($129,
+$165, $83) — and stock legs sit outside the short heat cap. research/stock_copy_lab.py had already ruled on 11-24 that
+these shorts are the market's direction, not the leaders' skill ("no larger allocation"); the book was giving them one.
+So a stock-copy leg now risks STOCK_RISK_PCT of equity (0.33%, about the copy book's own leg) and the stock legs open
+at once may not risk more than STOCK_HEAT_PCT of equity together (1%). At these sizes the three legs lose about $300.
+Nothing here predicts the turn — research/momentum_turn_lab.py and research/vol_size_lab.py found no reading that does.
 """
 from __future__ import annotations
 
@@ -59,6 +69,8 @@ LABEL = "Composite · one book, the short slices with a record"
 SIZE = 50_000.0                                      # the plan's money (trading/capital.py)
 RISK_PCT = float(os.getenv("COMPOSITE_RISK_PCT", "1.0"))               # of equity at the stop, every leg
 NOTIONAL_CAP_PCT = float(os.getenv("COMPOSITE_NOTIONAL_CAP_PCT", "25"))  # of equity, one leg
+STOCK_RISK_PCT = float(os.getenv("COMPOSITE_STOCK_RISK_PCT", "0.33"))   # of equity at the stop, a stock-copy leg (2026-11-27: the copy book's own size, not 3-4× it)
+STOCK_HEAT_PCT = float(os.getenv("COMPOSITE_STOCK_HEAT_PCT", "1.0"))    # of equity: the open stock-copy legs' risk together (they are outside the short heat cap)
 GROSS_CAP_PCT = float(os.getenv("COMPOSITE_GROSS_CAP_PCT", "150"))      # of equity, all legs
 MAX_LEGS = int(os.getenv("COMPOSITE_MAX_LEGS", "10"))
 LEVERAGE = int(os.getenv("COMPOSITE_LEVERAGE", "5"))
@@ -186,19 +198,28 @@ def assess(equity: float, sod_balance: float, book: str = BOOK) -> dict:
 
 # ── Sizing ─────────────────────────────────────────────────────────────────────
 
-def size(equity: float, px: float, stop_px: float, gross_open: float) -> dict:
-    """A leg's notional: RISK_PCT of equity at the stop, never more than NOTIONAL_CAP_PCT of equity, never past the
-    gross cap. `wanted` is what the risk rule asked for, before the caps."""
+def size(equity: float, px: float, stop_px: float, gross_open: float, risk_pct: float | None = None) -> dict:
+    """A leg's notional: RISK_PCT of equity at the stop (`risk_pct` for a source with its own size), never more than
+    NOTIONAL_CAP_PCT of equity, never past the gross cap. `wanted` is what the risk rule asked for, before the caps."""
     stop_frac = abs(px - stop_px) / px if px else 0.0
     if stop_frac <= 0:
         return {"notional": 0.0, "wanted": 0.0, "risk_usd": 0.0, "bound": None, "stop_frac": 0.0}
-    wanted = equity * RISK_PCT / 100 / stop_frac
+    wanted = equity * (RISK_PCT if risk_pct is None else risk_pct) / 100 / stop_frac
     cap = equity * NOTIONAL_CAP_PCT / 100
     room = max(0.0, equity * GROSS_CAP_PCT / 100 - gross_open)
     notional = min(wanted, cap, room)
     bound = "notional_cap" if wanted > cap and cap <= room else "gross_cap" if wanted > room else None
     return {"notional": round(notional, 2), "wanted": round(wanted, 2), "risk_usd": round(notional * stop_frac, 2), "bound": bound,
             "stop_frac": stop_frac}
+
+
+def stock_heat(book: str = BOOK) -> float:
+    """What the book's open stock-copy legs lose together at their stops."""
+    w = _wallet(book)
+    if w is None:
+        return 0.0
+    return sum(abs(float(t.get("entry_price") or 0) - float(t.get("stop_loss") or 0)) * float(t.get("quantity") or 0)
+               for t in w.get_portfolio()["open_trades"] if t.get("source") == "copy_stocks")
 
 
 def can_enter(st: dict, led: dict, a: dict, source: str, symbol: str, direction: str) -> str | None:
@@ -262,7 +283,14 @@ async def _take(book: str, source: str, symbol: str, direction: str, px: float, 
                 await short_gate.refuse(BOOK, symbol, now, px, gated)
             log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": gated})
             return None
-    sz = size(led["equity"], px, stop_px, led["gross"])
+    stock = source == "copy_stocks"
+    sz = size(led["equity"], px, stop_px, led["gross"], STOCK_RISK_PCT if stock and STOCK_RISK_PCT > 0 else None)
+    if stock and STOCK_HEAT_PCT > 0 and sz["notional"] >= 10:           # the stock legs together (2026-11-27)
+        on = stock_heat(book)
+        if on + sz["risk_usd"] > led["equity"] * STOCK_HEAT_PCT / 100 + 0.01:
+            log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction,
+                 "why": f"stock legs already risk ${on:,.0f} of the ${led['equity'] * STOCK_HEAT_PCT / 100:,.0f} allowed ({STOCK_HEAT_PCT:g}% of equity)"})
+            return None
     if sz["notional"] < 10:
         log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": f"size under $10 ({sz['bound']})"})
         return None
@@ -284,7 +312,7 @@ async def _take(book: str, source: str, symbol: str, direction: str, px: float, 
                      hold_duration=f"the ATR trail, {HOLD_H:g}h cap",
                      extra={"strategy": book, "source": source, "source_book": SOURCES[source], "exit_policy": "manual_lock", "lock_arm_pct": LOCK_ARM_PCT,
                             "lock_trail_atr": TRAIL_ATR, "atr_pct": atr, "shadows": False, "claude_verdict": "skipped", "entry_type": "market",
-                            "risk_pct": RISK_PCT, "sizing_cap": {"bound": sz["bound"], "wanted_notional": sz["wanted"], "notional_cap_pct": NOTIONAL_CAP_PCT},
+                            "risk_pct": STOCK_RISK_PCT if stock and STOCK_RISK_PCT > 0 else RISK_PCT, "sizing_cap": {"bound": sz["bound"], "wanted_notional": sz["wanted"], "notional_cap_pct": NOTIONAL_CAP_PCT},
                             "equity_at_entry": led["equity"], "day": day_key(now), **(extra or {})})
     if t.get("error"):
         log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": t["error"][:120]})
@@ -493,7 +521,7 @@ def status(book: str = BOOK) -> dict:
         "target": {"low": TARGET_USD_DAY[0], "high": TARGET_USD_DAY[1], "per_cal_day": daily["per_cal_day"],
                    "progress_pct": round(100 * daily["per_cal_day"] / TARGET_USD_DAY[0], 1) if daily["per_cal_day"] > 0 else 0.0},
         "daily": daily, "verdict": verdict(closed, daily, st),
-        "rules": {"risk_pct": RISK_PCT, "notional_cap_pct": NOTIONAL_CAP_PCT, "gross_cap_pct": GROSS_CAP_PCT, "max_legs": MAX_LEGS, "leverage": LEVERAGE,
+        "rules": {"risk_pct": RISK_PCT, "stock_risk_pct": STOCK_RISK_PCT, "stock_heat_pct": STOCK_HEAT_PCT, "notional_cap_pct": NOTIONAL_CAP_PCT, "gross_cap_pct": GROSS_CAP_PCT, "max_legs": MAX_LEGS, "leverage": LEVERAGE,
                   "hold_h": HOLD_H, "trail_atr": TRAIL_ATR, "halt_daily_pct": DAILY_FLOORS[book][0], "flatten_daily_pct": DAILY_FLOORS[book][1],
                   "halt_dd_pct": HALT_DD_PCT, "flatten_dd_pct": FLATTEN_DD_PCT, "sides": list(SIDES), "sources": SOURCES,
                   "verdict": {"legs": VERDICT_LEGS, "days": VERDICT_DAYS, "promote_usd_day": PROMOTE_USD_DAY, "retire_legs": RETIRE_LEGS},

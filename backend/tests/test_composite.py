@@ -52,10 +52,11 @@ def test_offers_take_shorts_only_from_the_sources_one_per_symbol(book):
     assert t["risk_usd"] == pytest.approx(500.0, abs=5) and t["exit_policy"] == "manual_lock" and t["lock_trail_atr"] == 1.0 and t["atr_pct"] == 4.0
     stored = next(x for x in w.get_portfolio()["open_trades"] if x["id"] == t["id"])
     assert stored["expires_at"] == pytest.approx(now + 72 * 3600, abs=2)                  # the cap is stamped after the open
-    # a source's trade as it opened: the copy-stocks short at its tight stop is capped at 25% of equity
+    # a source's trade as it opened: the copy-stocks short risks the stock size (0.33% of equity since 2026-11-27), not the book's 1%
     src = {"id": "c1", "symbol": "PLTRUSDT", "direction": "short", "entry_price": 150.0, "stop_loss": 153.0, "opened_at": now, "oracle_reasoning": "leader x"}
     t2 = asyncio.run(composite.mirror("copy_stocks", src, now))
-    assert t2 and t2["notional_usd"] == pytest.approx(12_500.0, rel=0.01) and t2["sizing_cap"]["bound"] == "notional_cap" and t2["source_trade_id"] == "c1"
+    assert t2 and t2["notional_usd"] == pytest.approx(8_250.0, rel=0.01) and t2["risk_usd"] == pytest.approx(165.0, abs=3) and t2["source_trade_id"] == "c1"
+    assert t2["risk_pct"] == composite.STOCK_RISK_PCT and composite.stock_heat() == pytest.approx(165.0, abs=3)
     # the same symbol again, a long, an unknown source, a stale offer: none open
     assert asyncio.run(composite.mirror("copy_stocks", src, now)) is None
     assert asyncio.run(composite.mirror("weekly", {**src, "symbol": "SOLUSDT", "direction": "long", "stop_loss": 147.0}, now)) is None
@@ -169,3 +170,16 @@ def test_the_wide_floor_shadow_takes_the_same_legs_and_keeps_them_when_the_book_
     wide = composite.status(composite.SHADOW)
     assert wide["rules"]["flatten_daily_pct"] == 2.5 and wide["closed_n"] == 4 and wide["shadow"] is None
     assert s["rules"]["flatten_daily_pct"] == 1.0
+
+
+def test_stock_copy_legs_are_capped_together(book, monkeypatch):
+    """2026-11-27: three stock shorts at $500 each lost $905 as stocks turned up; the stock legs open at once may risk 1% of equity together."""
+    w, prices = book
+    prices.update({"SOXLUSDT": 30.0, "CRWVUSDT": 44.0, "NVDAUSDT": 150.0, "AMDUSDT": 100.0})
+    now = time.time()
+    took = [asyncio.run(composite.mirror("copy_stocks", {"id": f"c{i}", "symbol": s, "direction": "short", "entry_price": px, "stop_loss": px * 1.04,
+                                                         "opened_at": now, "oracle_reasoning": "leader"}, now))
+            for i, (s, px) in enumerate([("SOXLUSDT", 30.0), ("CRWVUSDT", 44.0), ("NVDAUSDT", 150.0), ("AMDUSDT", 100.0)])]
+    assert [bool(t) for t in took] == [True, True, True, False]                              # 3 × 0.33% fits under 1%; the fourth does not
+    assert composite.stock_heat() == pytest.approx(495.0, abs=6)
+    assert any("stock legs already risk" in (e.get("why") or "") for e in composite.status()["log"])
