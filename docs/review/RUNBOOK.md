@@ -6,7 +6,7 @@ improvements, implements the ones that pass, and leaves a report to read on retu
 | Reviewer | Where | Books it owns | Report |
 |---|---|---|---|
 | `prod` | Anthropic cloud scheduled task | the five books production runs: `main`, `auto`, `copy_trading`, `copy_stocks`, `prop` | `docs/review/REPORT-prod.md` |
-| `local` | the owner's Mac (launchd, `ops/daily_review/run_mac.sh`) | every book that runs only on the Mac (burst books, composite, reversal index, the Mentor/auction book, carry, trend-long, all shadows) | `docs/review/REPORT-local.md` |
+| `local` | the owner's Mac (`ops/daily_review/loop.sh` → `run_mac.sh`) | every book that runs only on the Mac (burst books, composite, reversal index, the Mentor/auction book, carry, trend-long, all shadows) | `docs/review/REPORT-local.md` |
 
 Each reviewer edits only its own report and its own daily notes. If the other reviewer's note for yesterday is
 missing, say so in your report; the `local` reviewer then also covers production for that day.

@@ -1,6 +1,6 @@
 #!/bin/bash
-# The Mac's daily review (docs/review/RUNBOOK.md). launchd runs this once a day (com.aitrader.daily-review.plist);
-# run it by hand with:  ops/daily_review/run_mac.sh
+# The Mac's daily review (docs/review/RUNBOOK.md). ops/daily_review/loop.sh runs this once a day;
+# run it by hand with:  ops/daily_review/loop.sh run
 # One run at a time, stopped after RUN_LIMIT_S, everything logged under logs/daily_review/.
 set -u
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"

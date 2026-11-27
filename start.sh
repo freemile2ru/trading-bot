@@ -30,6 +30,12 @@ if command -v caffeinate >/dev/null 2>&1; then
   echo "Keeping the Mac awake while the backend runs (caffeinate)."
 fi
 
+# The daily review's scheduler (ops/daily_review/loop.sh, 2026-11-27): one review a day while the owner is away.
+# DAILY_REVIEW=off skips it.
+if [ "${DAILY_REVIEW:-on}" != "off" ] && [ -x ../ops/daily_review/loop.sh ]; then
+  ../ops/daily_review/loop.sh start || true
+fi
+
 # Frontend
 cd ../frontend
 if [ ! -d "node_modules" ]; then
