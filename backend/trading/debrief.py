@@ -77,7 +77,16 @@ async def _path(trade: dict) -> dict | None:
     window = SHORT_WINDOW_S if short else SWING_WINDOW_S
     interval, step = ("1m", 60) if short else ("1h", 3600)
     opened, closed = trade["opened_ts"], trade["closed_ts"]
-    bars = await fetch_klines_range(trade["symbol"], interval, int((opened - step) * 1000), int((closed + window) * 1000))
+    start_ms, end_ms = int((opened - step) * 1000), int((closed + window) * 1000)
+    from experiments import reversal_index
+    if trade["symbol"] == reversal_index.SYMBOL:
+        # The index book's symbol is not listed anywhere: its bars are built from the components, at the base the book
+        # is marked at. Asking Binance for it failed every run, for every closed leg, and no leg was ever tagged
+        # (daily review, 2026-11-27: 3,098 refused requests in four days from eight legs).
+        bars = [[c["time"] * 1000, c["open"], c["high"], c["low"], c["close"]]
+                for c in await reversal_index.candles(interval, start_ms, end_ms)]
+    else:
+        bars = await fetch_klines_range(trade["symbol"], interval, start_ms, end_ms)
     during = [b for b in bars if opened - step < b[0] / 1000 <= closed]
     after = [b for b in bars if closed < b[0] / 1000 + step and b[0] / 1000 <= closed + window]
     fav = lambda b: (b[2] if s > 0 else b[3])            # high for a long, low for a short

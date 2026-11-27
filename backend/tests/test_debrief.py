@@ -133,3 +133,31 @@ def test_oracle_parses_a_reply_that_starts_with_thinking(monkeypatch):
     monkeypatch.setattr(co, "_build_user_message", lambda pkg, gm: "x")
     out = asyncio.run(co.synthesize_trade({}, {}))
     assert "error" not in out and out["trade_recommendation"]["action"] == "BUY"
+
+
+def test_the_index_leg_is_tagged_from_its_own_bars_not_a_symbol_binance_does_not_list(monkeypatch):
+    """2026-11-27, daily review: ALTIDX is built from its components; the debrief asked Binance for it by name, got a
+    400 on every run for every closed leg, and the reversal index book's trades were never tagged."""
+    import data.derivatives_client as dc
+    from experiments import reversal_index
+    now = 1_795_000_000.0
+    opened, closed = now - 3 * 86400, now - 2 * 86400
+    asked = []
+
+    async def klines(symbol, interval, start_ms, end_ms):
+        asked.append(symbol)
+        raise AssertionError("the index is not a listed symbol")
+
+    async def candles(interval, start_ms, end_ms):
+        assert interval == "1h" and start_ms < opened * 1000 < closed * 1000 < end_ms
+        return [{"time": int(opened) + 3600, "open": 100.0, "high": 100.5, "low": 97.0, "close": 98.0, "volume": 1.0},
+                {"time": int(closed) + 3600, "open": 99.0, "high": 101.0, "low": 98.5, "close": 100.5, "volume": 1.0}]
+
+    monkeypatch.setattr(dc, "fetch_klines_range", klines)
+    monkeypatch.setattr(reversal_index, "candles", candles)
+    trade = {"system": "reversal_index", "id": "x", "symbol": reversal_index.SYMBOL, "direction": "short", "entry_price": 100.0,
+             "exit_price": 99.0, "quantity": 10.0, "risk_usd": 20.0, "opened_ts": opened, "closed_ts": closed, "hold_min": 1440}
+    path = asyncio.run(debrief._path(trade))
+    assert asked == []
+    assert path["best_r"] == 1.5 and path["worst_r"] == -0.25          # low 97 and high 100.5 against a 2.0 risk unit, short
+    assert path["post_best_r"] == 0.25 and path["post_back_through_entry"]
