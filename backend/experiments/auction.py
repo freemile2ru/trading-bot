@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -114,6 +114,9 @@ VARIANTS_FORWARD = {"base": {**_RETEST, "label": "retest · grade ≥ 7 · targe
 VARIANTS_SINCE = 1794009600.0                                     # 2026-11-07 00:00 UTC (chase_gate: 2026-11-10)
 HISTORY_DAYS = 10                      # enough closed 30-minute candles for the HTF ATR and a prior week for its levels
 BAR_S = 300
+ENTRY_LATE_S = float(os.getenv("AUCTION_ENTRY_LATE_S", "150"))   # an entry is taken only this soon after its bar closed; later it is logged as missed
+CATCH_UP_BARS = int(os.getenv("AUCTION_CATCH_UP_BARS", "6"))     # closed bars the loop may have skipped and still walks, in order, before the latest
+VARIANTS_BACK_DAYS = 5                                           # session days the forward record scores late (a restart, a paused book)
 LOG_KEEP = 60
 ET = ZoneInfo("America/New_York")
 
@@ -179,8 +182,15 @@ def _session_open(d: pd.DataFrame, i: int) -> float | None:
     return None
 
 
-async def step(sym: str, df: pd.DataFrame, now: float) -> dict | None:
-    """Apply the study's sequence to the latest closed bar of one symbol. Returns what happened, or None."""
+async def step(sym: str, df: pd.DataFrame, now: float, mode: str = "live") -> dict | None:
+    """Apply the study's sequence to the latest closed bar of one symbol. Returns what happened, or None.
+
+    mode (2026-11-27): "live" — the bar has just closed, everything applies. "late" — the latest bar, read more than
+    ENTRY_LATE_S after it closed: the sequence moves on and an open trade is still closed back through its level, but no
+    entry is taken (logged "missed"). "replay" — an older bar the loop skipped, walked only so that acceptance and
+    confirmation are not lost: no entry and no exit. Before this, the tick acted only in the first 90 seconds after a
+    bar and came last in a once-a-minute chain of fifteen books; a late cycle dropped the bar and with it the sequence,
+    and the local book took 4 of the 27 trades its own next-open record showed for 11-17 → 11-26."""
     import numpy as np
     from experiments import books
     if len(df) < 300:
@@ -202,7 +212,7 @@ async def step(sym: str, df: pd.DataFrame, now: float) -> dict | None:
     # 1. an open trade: the study's exit back through the level (stop, target and session end are on the wallet)
     if mine:
         level, s = mine.get("level_px"), 1 if mine["direction"] == "long" else -1
-        if level and r["in_session"] and ((s > 0 and r["close"] < level) or (s < 0 and r["close"] > level)):
+        if mode != "replay" and level and r["in_session"] and ((s > 0 and r["close"] < level) or (s < 0 and r["close"] > level)):
             px = await monitor.live_price(sym) or float(r["close"])
             if w.close_trade_manually(mine["id"], px, "exit_through_level"):
                 out = {"sym": sym, "event": "exit_through_level", "price": px}
@@ -230,7 +240,10 @@ async def step(sym: str, df: pd.DataFrame, now: float) -> dict | None:
             else:
                 _log({"ts": now, "sym": sym, "event": "no_retest", "level": entering["level_name"]})
         st["entering"] = None
-        if take and r["in_session"] and len(open_trades) < MAX_OPEN and book_switches.enabled(BOOK) and books.ENABLED:
+        if take and r["in_session"] and mode != "live":
+            _log({"ts": now, "sym": sym, "event": "missed", "level": entering["level_name"],
+                  "why": f"the entry bar was read {max(0.0, now - bar_key - BAR_S) / 60:.0f} min after it closed (limit {ENTRY_LATE_S / 60:g})"})
+        elif take and r["in_session"] and len(open_trades) < MAX_OPEN and book_switches.enabled(BOOK) and books.ENABLED:
             why = "after the %02d:%02d ET entry cutoff" % ENTRY_CUTOFF if minute >= _m(ENTRY_CUTOFF) else gates(sym, now)
             if why:
                 _log({"ts": now, "sym": sym, "event": "gated", "why": why, "level": entering["level_name"]})
@@ -243,7 +256,12 @@ async def step(sym: str, df: pd.DataFrame, now: float) -> dict | None:
                 ran = (px / float(r["close"]) - 1) * 1e4 * sd                    # how far the live price has run on past the bar's close
                 atr = float(r["atr"]) if r.get("atr") is not None and np.isfinite(r["atr"]) else 0.0
                 stop_atr = abs(px - entering["stop"]) / atr if atr > 0 else None
-                if ran > MAX_PAST_BPS:
+                left_bps = (entering["target"] / px - 1) * 1e4 * sd            # what is left to the target at the live price (2026-11-27)
+                if good and left_bps < VARIANT["min_target_bps"]:
+                    # prod's AMD short of 11-19 opened 0.19% from its target with the stop 8% away, the local TSLA short 0.22% from it:
+                    # the target was measured at confirmation and the price had got there first
+                    _log({"ts": now, "sym": sym, "event": "skipped", "why": f"target only {left_bps:.0f} bps away at the live price", "level": entering["level_name"]})
+                elif ran > MAX_PAST_BPS:
                     _log({"ts": now, "sym": sym, "event": "skipped", "why": f"price ran {ran:.0f} bps past the bar's close (limit {MAX_PAST_BPS:.0f})",
                           "level": entering["level_name"]})
                 elif stop_atr is not None and stop_atr < MIN_STOP_ATR:
@@ -385,30 +403,40 @@ async def variants_pass(now: float | None = None) -> int:
     et = datetime.fromtimestamp(now, ET)
     # The study's session ends at 17:00 ET (AL.SESSION_END), an hour after the book's: the pass waits for that bar so the
     # shadows' exits are the study's, not whichever bar the tick happened to find last.
-    if et.weekday() >= 5 or _m((et.hour, et.minute)) < _m(AL.SESSION_END) + 15:
-        return 0
-    day = et.strftime("%Y-%m-%d")
-    if kv.get_sync(_k("variants", "day", day)):
-        return 0
+    today_done = et.weekday() < 5 and _m((et.hour, et.minute)) >= _m(AL.SESSION_END) + 15
     rows = _variant_rows()
+    have = {r["day"] for r in rows}
+    # Today, and the session days of the last VARIANTS_BACK_DAYS that were never scored (the app was down at the close, or
+    # the book was paused before 2026-11-27). A day that already has rows is left alone: re-scoring it on a later window
+    # of bars could shift a trade by a bar and count it twice. No further back: the levels need the days before them.
+    today = et.strftime("%Y-%m-%d")
+    past = [d.strftime("%Y-%m-%d") for d in ((et - timedelta(days=k)) for k in range(VARIANTS_BACK_DAYS, 0, -1)) if d.weekday() < 5]
+    todo = [d for d in past if d not in have] + ([today] if today_done else [])
+    todo = [d for d in todo if not kv.get_sync(_k("variants", "day", d))
+            and datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=ET).timestamp() + 86400 > VARIANTS_SINCE]
+    if not todo:
+        return 0
     seen = {(r["variant"], r["symbol"], r["entry_ts"]) for r in rows}
     added, failed = 0, 0
     for sym in SYMBOLS:
         try:
             df = await bars(sym, now)
-            for r in variant_trades_for_day(df, sym, day):
-                key = (r["variant"], r["symbol"], r["entry_ts"])
-                if key not in seen:
-                    rows.append(r)
-                    seen.add(key)
-                    added += 1
+            for day in todo:
+                for r in variant_trades_for_day(df, sym, day):
+                    key = (r["variant"], r["symbol"], r["entry_ts"])
+                    if key not in seen:
+                        rows.append(r)
+                        seen.add(key)
+                        added += 1
         except Exception as e:
             failed += 1
-            logger.warning("Auction variants %s failed for %s: %s", sym, day, e)
+            logger.warning("Auction variants %s failed for %s: %s", sym, todo, e)
+    rows.sort(key=lambda r: r["entry_ts"])
     kv.set_sync(_k("variants"), rows[-VARIANTS_KEEP:], 180 * 86400)
     if not failed:                                                # a symbol that failed is retried next minute; `seen` keeps the retry from double-counting
-        kv.set_sync(_k("variants", "day", day), 1, 3 * 86400)
-    logger.info("Auction variants: %d trade(s) scored for %s (%d symbol(s) failed)", added, day, failed)
+        for day in todo:
+            kv.set_sync(_k("variants", "day", day), 1, (VARIANTS_BACK_DAYS + 5) * 86400)
+    logger.info("Auction variants: %d trade(s) scored for %s (%d symbol(s) failed)", added, ", ".join(todo), failed)
     return added
 
 
@@ -439,29 +467,54 @@ async def tick(now: float | None = None) -> list[dict]:
     """Every minute: in the New York session, once each 5-minute bar closes, run the sequence for every symbol."""
     from experiments import books
     now = now or time.time()
-    if not books.ENABLED or not book_switches.enabled(BOOK):
+    if not books.ENABLED:
         return []
     try:
-        await variants_pass(now)                              # after the close, once a day: the forward arrangements
-    except Exception as e:
+        await variants_pass(now)                              # after the close, once a day: the forward arrangements — also while the book is
+    except Exception as e:                                    # paused (prod's record stopped on 11-19 with the pause; a record is not a trade)
         logger.warning("Auction variants pass failed: %s", e)
+    if not book_switches.enabled(BOOK):
+        return []
     et = datetime.fromtimestamp(now, ET)
     hm = (et.hour, et.minute)
     if not (AL.SESSION_OPEN <= hm < (SESSION_END[0], SESSION_END[1] + 5)) or et.weekday() >= 5:
         return []
-    if int(now) % BAR_S > 90:
-        return []                                                 # act in the first 90 seconds after a bar closes
     out = []
     for sym in SYMBOLS:
         try:
             df = await bars(sym, now)
-            ev = await step(sym, df, now)
-            if ev:
+            for ev in await walk(sym, df, now):
                 out.append(ev)
                 if ev["event"] in ("opened", "exit_through_level"):
                     logger.info("Auction %s: %s", sym, ev)
         except Exception as e:
             logger.warning("Auction %s failed: %s", sym, e)
+    return out
+
+
+async def walk(sym: str, df: pd.DataFrame, now: float) -> list[dict]:
+    """Every closed bar since the last one decided, oldest first: skipped bars in "replay", the latest "live" if it closed
+    within ENTRY_LATE_S and "late" otherwise. Further behind than CATCH_UP_BARS, the half-built sequence is dropped."""
+    if df.empty:
+        return []
+    st = _state(sym)
+    last, latest = st.get("bar"), int(df.index[-1].timestamp())
+    if last is not None and last >= latest:
+        return []
+    out = []
+    if last is not None and latest - last > BAR_S:
+        if latest - last > CATCH_UP_BARS * BAR_S:
+            if st.get("pending") or st.get("entering"):
+                st["pending"], st["entering"] = None, None
+                _set_state(sym, st)
+        else:
+            for ts in [t for t in df.index[-CATCH_UP_BARS - 1:-1] if int(t.timestamp()) > last]:
+                ev = await step(sym, df.loc[:ts], now, "replay")
+                if ev:
+                    out.append(ev)
+    ev = await step(sym, df, now, "live" if now - latest - BAR_S <= ENTRY_LATE_S else "late")
+    if ev:
+        out.append(ev)
     return out
 
 

@@ -259,3 +259,81 @@ def test_the_live_rule_is_next_open_without_the_chase_gate_and_the_shadows_keep_
     assert v["next_open"]["entry"] == "next_open" and "max_from_open_pct" not in v["next_open"]
     assert v["chase_gate"]["entry"] == "retest" and v["chase_gate"]["max_from_open_pct"] == 2.0 and v["chase_gate"]["since"] == 1794268800.0
     assert all(x.get("label") for x in v.values())
+
+
+def test_a_skipped_bar_is_walked_so_the_sequence_survives_a_late_cycle(book):
+    # 2026-11-27: the tick came last in a long once-a-minute chain and acted only 90 s after a bar; a late cycle dropped
+    # the bar and the local book took 4 of the 27 trades its own record showed. Now the missed bars are replayed in order.
+    w, prices = book
+    df = _frame()
+    k = len(df) - 13
+    close = lambda n: float(df.index[k + n - 1].timestamp()) + 300          # when the last bar of df.iloc[:k + n] closed
+    evs = asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 3], close(3) + 20))
+    assert [e["event"] for e in evs] == ["accepted"]
+    # the confirmation bar is never seen on time; the next cycle arrives 20 s after the ENTRY bar closed
+    evs = asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 5], close(5) + 20))
+    assert [e["event"] for e in evs] == ["confirmed", "opened"]
+    assert len(w.get_portfolio()["open_trades"]) == 1
+    assert asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 5], close(5) + 80)) == []     # the same bar: decided
+
+
+def test_an_entry_bar_read_too_late_is_logged_as_missed_not_taken(book):
+    w, prices = book
+    df = _frame()
+    k = len(df) - 13
+    close = lambda n: float(df.index[k + n - 1].timestamp()) + 300
+    asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 3], close(3) + 20))
+    asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 4], close(4) + 20))
+    assert asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 5], close(5) + auction.ENTRY_LATE_S + 30)) == []
+    assert w.get_portfolio()["open_trades"] == []
+    log = auction.status()["log"][0]
+    assert log["event"] == "missed" and "min after it closed" in log["why"]
+    # and a sequence left more than CATCH_UP_BARS behind is dropped, not entered hours later
+    kv.delete_sync(auction._k("state", "TESTUSDT"))
+    asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 3], close(3) + 20))
+    assert auction._state("TESTUSDT")["pending"]
+    asyncio.run(auction.walk("TESTUSDT", df.iloc[:k + 3 + auction.CATCH_UP_BARS + 1], close(3 + auction.CATCH_UP_BARS + 1) + 20))
+    assert w.get_portfolio()["open_trades"] == []
+
+
+def test_an_entry_with_the_target_already_reached_at_the_live_price_is_skipped(book, monkeypatch):
+    # prod's AMD short of 2026-11-19 opened 0.19% from its target with the stop 8% away
+    w, prices = book
+    monkeypatch.setattr(auction, "MAX_PAST_BPS", 1e9)
+    df = _frame()
+    k = len(df) - 13
+    now = float(df.index[k + 2].timestamp()) + 300
+    asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 3], now))
+    asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 4], now + 300))
+    target = auction._state("TESTUSDT")["entering"]["target"]
+    monkeypatch.setattr(auction, "VARIANT", {"min_target_bps": 50.0, "min_grade": 0, "entry": "next_open", "target_mode": "next"})
+    prices["px"] = target * (1 - 0.001)                                      # 10 bps under the target
+    assert asyncio.run(auction.step("TESTUSDT", df.iloc[:k + 5], now + 600)) is None
+    assert w.get_portfolio()["open_trades"] == []
+    assert "at the live price" in auction.status()["log"][0]["why"]
+
+
+def test_the_forward_record_is_scored_while_the_book_is_paused_and_catches_up_missed_days(monkeypatch, book):
+    pre = [99.0 + i / 575 for i in range(576)]
+    day1 = [100 + i / 90 for i in range(90)]
+    night = [98.5 + 2.5 * i / 197 for i in range(198)]
+    day2 = [101.0, 101.05, 101.2, 101.3, 101.5, 101.9, 102.3, 102.8, 103.4, 104.0, 104.5, 104.8, 105.0] + [105.0] * 60
+    df = _bars(pre + day1 + night + day2)
+    monkeypatch.setattr(auction, "VARIANTS_FORWARD", {"open0": {"min_grade": 0, "min_target_bps": 0, "entry": "next_open", "target_mode": "next"}})
+    monkeypatch.setattr(auction, "VARIANTS_SINCE", 0.0)
+    day1_open = df.index[576]
+    for d in range(-8, 3):
+        kv.delete_sync(auction._k("variants", "day", (day1_open + pd.Timedelta(days=d)).tz_convert(auction.ET).strftime("%Y-%m-%d")))
+    kv.delete_sync(auction._k("variants"))
+
+    async def bars(sym, now):
+        return df
+    monkeypatch.setattr(auction, "bars", bars)
+    monkeypatch.setattr(book_switches, "enabled", lambda name: False)        # paused, as on prod since 2026-11-20
+    # the app was down at day 1's close: the next morning, before the session, the pass still scores day 1
+    next_morning = day1_open.timestamp() + 22 * 3600
+    assert asyncio.run(auction.tick(next_morning)) == []
+    rows = auction._variant_rows()
+    assert len(rows) == 2 and {r["day"] for r in rows} == {day1_open.tz_convert(auction.ET).strftime("%Y-%m-%d")}
+    asyncio.run(auction.tick(next_morning + 60))
+    assert len(auction._variant_rows()) == 2                                 # once

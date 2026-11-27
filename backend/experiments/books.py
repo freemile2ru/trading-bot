@@ -71,6 +71,11 @@ async def monitor_all() -> None:
     from trading import monitor
     if not ENABLED:
         return
+    try:
+        from experiments import auction
+        await auction.tick()                        # every minute, FIRST (2026-11-27): its entries are only good for a couple of minutes
+    except Exception as e:                          # after a 5-minute bar closes, and at the end of this chain it was missing most of them
+        logging.getLogger("experiments").warning("Auction levels failed: %s", e)
     for name in ("weekly_rs", "cascade", "copy_trading", "copy_stocks", "multi_factor", "auction", "burst_up", "burst_dip", "burst_down", "burst_rip", "prop", "composite", "trend_long"):
         try:
             await monitor.run(WALLETS[name])
@@ -96,11 +101,6 @@ async def monitor_all() -> None:
         await weekly_rs.rebalance()                 # a cheap check; acts once each Monday
     except Exception as e:
         logging.getLogger("experiments").warning("Weekly RS rebalance failed: %s", e)
-    try:
-        from experiments import auction
-        await auction.tick()                        # every minute; acts on each closed 5-minute bar in the New York session
-    except Exception as e:
-        logging.getLogger("experiments").warning("Auction levels failed: %s", e)
     try:
         from experiments import multi_factor
         await multi_factor.rebalance()              # a cheap check; acts once a day after 00:10 UTC
