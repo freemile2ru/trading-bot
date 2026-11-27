@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebSearch", "WebFetch"],
+    "deny": [
+      "Bash(terraform:*)",
+      "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(git reset --hard:*)", "Bash(git clean:*)",
+      "Bash(aws ssm put-parameter:*)", "Bash(aws ssm delete-parameter:*)", "Bash(aws ssm get-parameter:*)", "Bash(aws ssm get-parameters:*)",
+      "Bash(aws ec2:*)", "Bash(aws rds:*)", "Bash(aws iam:*)", "Bash(aws s3 rm:*)", "Bash(aws s3 rb:*)", "Bash(aws secretsmanager:*)",
+      "Bash(gh secret:*)", "Bash(gh variable set:*)", "Bash(gh repo delete:*)", "Bash(gh workflow:*)",
+      "Bash(sudo:*)",
+      "Edit(infra/**)", "Edit(.github/**)", "Edit(deploy/**)", "Edit(backend/.env)", "Read(backend/.env)",
+      "Edit(backend/tests/test_review_export.py)"
+    ]
+  }
+}

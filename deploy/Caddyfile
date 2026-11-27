@@ -4,7 +4,9 @@
 {$DOMAIN} {
 	encode gzip
 
-	basic_auth {
+	# The daily review's read-only export carries its own token (backend/ops/review_export.py); everything else needs the password.
+	@gated not path /api/ops/review-export
+	basic_auth @gated {
 		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
 	}
 
