@@ -337,3 +337,41 @@ def test_without_the_budget_the_multipliers_still_size_up_under_the_cap(tmp_path
         for k in ("leaders", "skipped"):
             kv.delete_sync(ct._k(k))
         kv.delete_sync(ct._k("seen", "L1"))
+
+
+def test_shorts_are_off_in_a_switched_off_market_and_the_refusal_is_written_down(tmp_path, monkeypatch):
+    """2026-11-28: stock-copy shorts lost on every bad day; a short in a market of SHORTS_OFF is refused, a long is not."""
+    rows = [{**_row("p1", "ETHUSDT", 5.0), "side": "short"}, _row("p2", "SOLUSDT", 5.0)]
+    _feed_book(tmp_path, monkeypatch, rows, {"ETHUSDT": 100.0, "SOLUSDT": 100.0})
+    monkeypatch.setattr(ct, "SHORTS_OFF", {"crypto"})
+    try:
+        out = asyncio.run(ct.mirror(NOW))
+        assert [t["symbol"] for t in out["opened"]] == ["SOLUSDT"]
+        e = next(e for e in ct.skipped() if e["symbol"] == "ETHUSDT")
+        assert e["rule"] == "shorts_off" and e["mark"] == 100.0 and "copy shorts are off in crypto" in e["reason"]
+    finally:
+        for k in ("leaders", "skipped"):
+            kv.delete_sync(ct._k(k))
+        kv.delete_sync(ct._k("seen", "L1"))
+
+
+def test_a_name_is_not_copied_again_for_a_day_after_a_losing_exit(tmp_path, monkeypatch):
+    """2026-11-28: production shorted ANT again 13 hours after the same short lost $204, and lost $283 more."""
+    from datetime import datetime, timezone
+    rows = [_row("p1", "ETHUSDT", 5.0), _row("p2", "SOLUSDT", 5.0)]
+    w = _feed_book(tmp_path, monkeypatch, rows, {"ETHUSDT": 100.0, "SOLUSDT": 100.0})
+    lost = {"symbol": "ETHUSDT", "pnl_usd": -204.0, "closed_at": datetime.fromtimestamp(NOW - 13 * 3600, timezone.utc).isoformat()}
+    real = w.all_trades
+    monkeypatch.setattr(w, "all_trades", lambda *a, **k: {**real(*a, **k), "closed": real(*a, **k)["closed"] + [lost]})
+    assert ct.recent_loss({"x": w}, "ETHUSDT", NOW, 24).startswith("a copy of ETHUSDT closed at −$204 13h ago")
+    assert ct.recent_loss({"x": w}, "ETHUSDT", NOW + 12 * 3600, 24) is None and ct.recent_loss({"x": w}, "SOLUSDT", NOW, 24) is None
+    assert ct.recent_loss({"x": w}, "ETHUSDT", NOW, 0) is None
+    monkeypatch.setattr(ct, "REENTRY_H", 24.0)
+    try:
+        out = asyncio.run(ct.mirror(NOW))
+        assert [t["symbol"] for t in out["opened"]] == ["SOLUSDT"]
+        assert next(e for e in ct.skipped() if e["symbol"] == "ETHUSDT")["rule"] == "reentry"
+    finally:
+        for k in ("leaders", "skipped"):
+            kv.delete_sync(ct._k(k))
+        kv.delete_sync(ct._k("seen", "L1"))

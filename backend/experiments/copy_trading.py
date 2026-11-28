@@ -161,6 +161,36 @@ MAX_HOLD_H = 7 * 24                                               # the only clo
 BE_PCT = float(os.getenv("COPY_BE_PCT", "2")) or None            # 2026-11-17 the profit floor: a copy that has been this % up never closes at a loss
                                                                   # (trading/exits be_at_pct; 0 switches it off). Set after the NEAR copy of 11-16 went
                                                                   # +$618 → −$420 under a lock that arms at 3%: replayed +$441 (prod, 44) / +$565 (local, 148).
+# 2026-11-28 (the user, after a third day of losses led by stock shorts: "build them"): no copy SHORT in the markets of
+# SHORTS_OFF — stocks. The stock-copy shorts lost on every bad day from 11-25: SOXL −$523, CRWV twice, PLTR, STRC, and ANT
+# shorted twice inside 13 hours on production (−$204, −$283) while it rose 8% in one US session; production −$487 on
+# 11-27 alone, the Mac about −$740 with the composite's mirrors. research/stock_copy_lab.py (11-24) had already read
+# their record as the stock tape, not leader skill, and nothing gates them on the stock market. Each refused short is
+# written down at its price and scored when the leader closes, like every skip; the switch is read again when 30 of
+# its refusals have an outcome (back on if they averaged above zero). COPY_SHORTS_OFF= (empty) restores them.
+SHORTS_OFF = {m.strip() for m in os.getenv("COPY_SHORTS_OFF", "stocks").split(",") if m.strip()}
+# 2026-11-28: no copy of a name for REENTRY_H hours after a copy of it closed at a loss, any copy book, either side.
+# The case: production's ANT short stopped at −$204 on 11-27 02:50 and the same short was copied again at 15:20, −$283
+# in two hours. One case, so this stops a repeat; it does not claim an edge. COPY_REENTRY_H=0 switches it off.
+REENTRY_H = float(os.getenv("COPY_REENTRY_H", "24"))
+
+
+def recent_loss(wallets: dict, symbol: str, now: float, hours: float | None = None) -> str | None:
+    """Why `symbol` may not be copied again yet: a copy of it closed at a loss inside the last REENTRY_H hours (any copy book)."""
+    from datetime import datetime
+    hours = REENTRY_H if hours is None else hours
+    if hours <= 0:
+        return None
+    for w in {id(w): w for w in wallets.values()}.values():
+        for t in w.all_trades()["closed"][-60:]:
+            if t.get("symbol") != symbol or (t.get("pnl_usd") or 0) >= 0 or not t.get("closed_at"):
+                continue
+            ago_h = (now - datetime.fromisoformat(t["closed_at"]).timestamp()) / 3600
+            if 0 <= ago_h < hours:
+                return f"a copy of {symbol} closed at −${-t['pnl_usd']:,.0f} {ago_h:.0f}h ago (no re-entry for {hours:g}h after a losing exit)"
+    return None
+
+
 COPY_SIDES = os.getenv("COPY_SIDES", "both")                      # 2026-11-23 (the user: "turn them all back on including prod"): both sides everywhere;
                                                                   # a crypto copy long still waits for the long regime (trading/long_regime.py). Was:
                                                                   # 2026-11-17 (the user: "turn off the copy longs in production until we have more
@@ -1128,6 +1158,15 @@ async def mirror(now: float | None = None) -> dict:
                               "variant": variant, "reason": f"second look: {look['why']}", "mark": mark, "leader_entry": r["entry"],
                               "moved_pct": round(moved, 3), "age_h": round(age_h, 1), "consensus": n_agree, "second_look": {k: look[k] for k in ("view", "concerns", "claude")}})
                 logger.info("Copy %s %s vetoed by the second look: %s", r["side"], r["symbol"], look["why"])
+                continue
+            off_why = (f"copy shorts are off in {market} since 2026-11-28 (they lost on every bad day; read again at 30 scored refusals)"
+                       if r["side"] == "short" and market in SHORTS_OFF else recent_loss(wallets, r["symbol"], now))
+            if off_why:
+                _record_skip({"ts": now, "leader": name, "venue": L.get("venue"), "symbol": r["symbol"], "side": r["side"], "position_id": r["position_id"],
+                              "variant": variant, "reason": off_why, "mark": mark, "leader_entry": r["entry"],
+                              "moved_pct": round(moved, 3), "age_h": round(age_h, 1), "consensus": n_agree,
+                              "rule": "shorts_off" if r["side"] == "short" and market in SHORTS_OFF else "reentry"})
+                logger.info("Copy %s %s skipped: %s", r["side"], r["symbol"], off_why)
                 continue
             if r["side"] == "long" and COPY_SIDES != "short" and market == "crypto":
                 from trading import long_regime                              # the long regime (2026-11-23): crypto longs only while BTC trends up

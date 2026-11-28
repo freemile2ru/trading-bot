@@ -10,7 +10,7 @@ the shape of the report. Then:
 
    Use `days=35` on your first run (when `docs/review/REPORT-prod.md` still says "Nothing yet") and whenever you need
    the longer picture. The JSON holds `trades` (every open trade and the closed ones of the window, all books; yours
-   are `main`, `auto`, `copy_trading`, `copy_stocks`, `prop`), `portfolio` (metrics per book) and `watchdog`.
+   are `main`, `auto`, `copy_trading`, `copy_stocks`, `prop`, `burst_rip`), `portfolio` (metrics per book) and `watchdog`.
    The repository is public: never commit the export, the token or the address, and never print the token.
    If the export cannot be fetched after three tries a few minutes apart, write that in the daily note and the report's
    Incidents, make no rule change today, and finish.

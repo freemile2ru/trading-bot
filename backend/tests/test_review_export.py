@@ -54,5 +54,5 @@ def test_limits_the_unattended_review_may_not_move():
     assert _default("backend/trading/risk_budget.py", "DAILY_RISK_STOP_PCT") == "5"
     assert _default("backend/trading/risk_budget.py", "DAILY_RISK_LEG_CAP_PCT") == "1"
     compose = (ROOT / "docker-compose.yml").read_text()
-    assert re.search(r"PROMOTED_BOOKS: main,auto,copy_trading,copy_stocks,prop\s", compose)
+    assert re.search(r"PROMOTED_BOOKS: main,auto,copy_trading,copy_stocks,prop,burst_rip\s", compose)
     assert not re.search(r"LIVE_TRADING_ALLOWED:\s*\"?true", compose) and not re.search(r"PROP_EXEC:\s*\"?(beta|live)", compose)

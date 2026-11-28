@@ -67,7 +67,11 @@ logger = logging.getLogger("experiments.composite")
 BOOK = "composite"
 LABEL = "Composite · one book, the short slices with a record"
 SIZE = 50_000.0                                      # the plan's money (trading/capital.py)
-RISK_PCT = float(os.getenv("COMPOSITE_RISK_PCT", "1.0"))               # of equity at the stop, every leg
+RISK_PCT = float(os.getenv("COMPOSITE_RISK_PCT", "0.25"))              # of equity at the stop, every leg. 1.0 until 2026-11-28: the book mirrors legs the
+                                                                        # auto book already holds at about $500 (the 4.4× budget), so one wrong coin lost twice at
+                                                                        # full size on this machine (NIGHT, 11-28: auto −$321, composite −$384). The user, asked how
+                                                                        # far to bring the risk down: "Keep 4.4x, shrink composite only" — $125 a leg. The verdict's
+                                                                        # R bar is unchanged; its $150/day bar was written for 1% legs and reads as $37.50 at 0.25%.
 NOTIONAL_CAP_PCT = float(os.getenv("COMPOSITE_NOTIONAL_CAP_PCT", "25"))  # of equity, one leg
 STOCK_RISK_PCT = float(os.getenv("COMPOSITE_STOCK_RISK_PCT", "0.33"))   # of equity at the stop, a stock-copy leg (2026-11-27: the copy book's own size, not 3-4× it)
 STOCK_HEAT_PCT = float(os.getenv("COMPOSITE_STOCK_HEAT_PCT", "1.0"))    # of equity: the open stock-copy legs' risk together (they are outside the short heat cap)
@@ -284,7 +288,7 @@ async def _take(book: str, source: str, symbol: str, direction: str, px: float, 
             log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": gated})
             return None
     stock = source == "copy_stocks"
-    sz = size(led["equity"], px, stop_px, led["gross"], STOCK_RISK_PCT if stock and STOCK_RISK_PCT > 0 else None)
+    sz = size(led["equity"], px, stop_px, led["gross"], min(STOCK_RISK_PCT, RISK_PCT) if stock and STOCK_RISK_PCT > 0 else None)
     if stock and STOCK_HEAT_PCT > 0 and sz["notional"] >= 10:           # the stock legs together (2026-11-27)
         on = stock_heat(book)
         if on + sz["risk_usd"] > led["equity"] * STOCK_HEAT_PCT / 100 + 0.01:
@@ -312,7 +316,7 @@ async def _take(book: str, source: str, symbol: str, direction: str, px: float, 
                      hold_duration=f"the ATR trail, {HOLD_H:g}h cap",
                      extra={"strategy": book, "source": source, "source_book": SOURCES[source], "exit_policy": "manual_lock", "lock_arm_pct": LOCK_ARM_PCT,
                             "lock_trail_atr": TRAIL_ATR, "atr_pct": atr, "shadows": False, "claude_verdict": "skipped", "entry_type": "market",
-                            "risk_pct": STOCK_RISK_PCT if stock and STOCK_RISK_PCT > 0 else RISK_PCT, "sizing_cap": {"bound": sz["bound"], "wanted_notional": sz["wanted"], "notional_cap_pct": NOTIONAL_CAP_PCT},
+                            "risk_pct": min(STOCK_RISK_PCT, RISK_PCT) if stock and STOCK_RISK_PCT > 0 else RISK_PCT, "sizing_cap": {"bound": sz["bound"], "wanted_notional": sz["wanted"], "notional_cap_pct": NOTIONAL_CAP_PCT},
                             "equity_at_entry": led["equity"], "day": day_key(now), **(extra or {})})
     if t.get("error"):
         log({"ts": now, "event": "refused", "source": source, "symbol": symbol, "direction": direction, "why": t["error"][:120]})

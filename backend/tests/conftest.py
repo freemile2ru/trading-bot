@@ -19,6 +19,9 @@ os.environ.setdefault("LONGS_OFF", "auto:ta,auto:weekly,auto:factor,weekly_rs") 
 os.environ.setdefault("LONG_GATE_FLAGS", "funding_paid,btc_up,chasing_4h,us_open")   # the long gate's four original conditions, two of them retired 11-23
 os.environ.setdefault("LONG_GATE", "false")   # the live long gate reads Binance at every long — tests opt in explicitly
 os.environ.setdefault("COPY_CRYPTO_VARIANTS_OFF", "")   # the 40-copy review (2026-11-24) switched the crypto fast and wide rules off — the variant tests keep them
+os.environ.setdefault("COPY_SHORTS_OFF", "")             # 2026-11-28: stock-copy shorts off and no re-entry after a losing exit — tests opt in
+os.environ.setdefault("COPY_REENTRY_H", "0")
+os.environ.setdefault("COMPOSITE_RISK_PCT", "1.0")       # 2026-11-28: the composite leg went to 0.25%; the sizing tests are written at 1%
 os.environ.setdefault("COPY_WEEK_BLOCK", "")            # and refuses a leader whose week is losing — tests opt in explicitly
 # Module-level wallets and books (main/auto paper, main/auto live, scalper) open their databases
 # at import. Point every one at a throwaway directory BEFORE any app module is imported — a test
