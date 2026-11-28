@@ -483,10 +483,18 @@ def shadow_pair() -> dict | None:
         rows[book] = {"legs": len(closed), "open": len(opened), "net": round(net, 2), "wins": sum(1 for t in closed if (t.get("pnl_usd") or 0) > 0),
                       "floor_exits": sum(1 for t in closed if str(t.get("close_reason") or "").startswith("composite: ")),
                       "flattens": sum(1 for e in log if e.get("event") == "flatten"), "halts": sum(1 for e in log if e.get("event") == "halt"),
-                      "equity": led["equity"], "min_equity": st.get("min_equity") if book == SHADOW else None}
+                      "equity": led["equity"], "min_equity": st.get("min_equity") if book == SHADOW else None,
+                      "stopped": st.get("phase") == "stopped"}
     wide = rows[SHADOW]
     inside = (wide["min_equity"] or SIZE) > SIZE * (1 - FLATTEN_DD_PCT / 100)
-    if wide["legs"] < VERDICT_LEGS:
+    if wide["stopped"] and wide["legs"] < VERDICT_LEGS:
+        # Daily review 2026-11-28: the shadow went through the 5% drawdown floor on 11-27 with 25 legs and stopped, and
+        # the line went on saying "25/40 legs — no read before that" about a count that can no longer move. A stopped
+        # shadow takes no more legs and has already failed the pre-registered "never past the drawdown floor", so the
+        # read is the one the docstring gives for that case. What it says only; no book consults it.
+        v = {"status": "keep", "note": f"the wide floor stopped at the {FLATTEN_DD_PCT:g}% drawdown floor after {wide['legs']} of {VERDICT_LEGS} legs "
+                                       f"(${wide['net'] - rows[BOOK]['net']:+,.0f} against the book): it can no longer be adopted — the {FLATTEN_DAILY_PCT:g}% floor stays"}
+    elif wide["legs"] < VERDICT_LEGS:
         v = {"status": "collecting", "note": f"{wide['legs']}/{VERDICT_LEGS} legs on the wide floor — no read before that"}
     elif wide["net"] > rows[BOOK]["net"] and inside:
         v = {"status": "adopt", "note": f"the wide floor made ${wide['net'] - rows[BOOK]['net']:+,.0f} more over the same window, inside the {FLATTEN_DD_PCT:g}% drawdown: the case for {flat:g}%"}

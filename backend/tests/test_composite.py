@@ -172,6 +172,22 @@ def test_the_wide_floor_shadow_takes_the_same_legs_and_keeps_them_when_the_book_
     assert s["rules"]["flatten_daily_pct"] == 1.0
 
 
+def test_a_shadow_stopped_at_the_drawdown_floor_reads_keep_not_a_count_that_cannot_move(book):
+    """Daily review 2026-11-28: the wide-floor shadow stopped at its 5% drawdown floor with 25 of 40 legs and its line
+    still said "collecting"."""
+    w, prices = book
+    now = time.time()
+    asyncio.run(composite.tick(now))
+    assert composite.status()["shadow"]["verdict"]["status"] == "collecting"
+    st = composite._state(now, composite.SHADOW)
+    st["phase"], st["stopped"], st["min_equity"] = "stopped", {"ts": now, "why": "drawdown 5.21% ≥ 5.0%", "equity": 47390.0}, 47390.0
+    composite._save(st, composite.SHADOW)
+    s = composite.status()
+    v = s["shadow"]["verdict"]
+    assert v["status"] == "keep" and "can no longer be adopted" in v["note"] and s["shadow"]["wide"]["stopped"] is True
+    assert s["shadow"]["live"]["stopped"] is False and s["phase"] == "running"          # the book itself is untouched
+
+
 def test_stock_copy_legs_are_capped_together(book, monkeypatch):
     """2026-11-27: three stock shorts at $500 each lost $905 as stocks turned up; the stock legs open at once may risk 1% of equity together."""
     w, prices = book
