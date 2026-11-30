@@ -145,6 +145,23 @@ def plan_leg(equity: float, atr_pct: float | None, cell: dict | None, rank: int,
             "leg_capped": capped, "risk_pct": RISK_PCT, "stop_atr": STOP_ATR, "lock_arm_pct": LOCK_ARM_PCT, "why": why}
 
 
+def cap_risk(plan: dict, cap_usd: float | None) -> dict:
+    """The leg's loss at its stop held to the risk budget's per-leg cap (trading/risk_budget.py LEG_CAP_PCT: "no leg risks
+    more than this share of its own book at the stop"). The budget caps the dollars it hands plan_leg, but the record
+    multiplier, the ×1.25 tilt and the BTC-up boost are applied after that, so since the budget went to 4.4× on
+    2026-11-25 (the share now sits AT the cap) the slot's strongest pick went through it: 6 of the 14 reversal legs on
+    the Mac and 4 of 17 on production risked 1.01–1.28% of the book ($512–$631 against a cap of about $490–$510), and
+    the five of them closed by 11-30 on the Mac lost $670 together (daily review, 2026-11-30, local). The same defect
+    the copy books had on 11-18 ("after every multiplier"). A plan under the cap, or no cap (the budget off, or
+    DAILY_RISK_LEG_CAP_PCT=0), comes back untouched."""
+    risk = plan["notional"] * plan["stop_pct"] / 100
+    if not cap_usd or cap_usd <= 0 or risk <= cap_usd + 0.005:
+        return plan
+    x = cap_usd / risk
+    return {**plan, "notional": round(plan["notional"] * x, 2), "swing_usd": round(plan["swing_usd"] * x, 2), "risk_capped": round(x, 3), "risk_cap_usd": cap_usd,
+            "why": plan["why"] + f"; cut ×{x:.2f} to the budget's leg cap (${cap_usd:,.0f} at the stop)"}
+
+
 def cell_for(card: dict, lane: str, regime: str, direction: str) -> dict | None:
     """The first record cell with any trades: the side in this regime, the side over every regime, the lane."""
     c = card.get(lane) or {}

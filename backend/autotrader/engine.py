@@ -1502,6 +1502,7 @@ async def _reversal_lane(scans: list[dict]) -> None:
             continue
         if direction == "short" and boost["x"] > 1.0:
             plan = {**plan, "notional": round(plan["notional"] * boost["x"], 2), "why": plan["why"] + f"; {boost['why']}"}
+        plan = sizing.cap_risk(plan, rb.get("leg_cap_usd") if rb.get("on") else None)   # the budget's per-leg cap, after every multiplier (2026-11-30)
         ours = await _open_mirror_leg(
             w, sym, direction, plan["stop_pct"], 0.0,
             f"reversal score {scores[sym]:+.3f}: {direction} {sym} (rank {'bottom' if direction == 'short' else 'top'} {REVERSAL_K} of {len(scores)}); {plan['why']}",

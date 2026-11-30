@@ -218,3 +218,35 @@ def test_the_hold_check_closes_a_leg_the_clock_used_to_keep(lane, monkeypatch):
     assert all(t["close_reason"] == "hold_check" and t["hold_rule"] == "horizon" and "underwater" in t["exit_note"] for t in p["closed_trades"])
     audit = lanes.reversal_exit_audit(p["closed_trades"])
     assert audit["n"] == 2 and audit["by_exit"]["horizon"]["n"] == 2 and audit["sized_n"] == 2
+
+
+def test_the_budgets_leg_cap_holds_after_the_multipliers_and_the_tilt(monkeypatch):
+    monkeypatch.setattr(sizing, "LEG_CAP_PCT", 25.0)          # the ledger's notional cap as it is with the budget on
+    # production, 2026-11-29 04:03: the budget handed the lane $470 a leg under a $504 cap; ×1.026 for the record and ×1.25
+    # for the slot's strongest score made it a $605 leg, 1.2% of the book at its stop.
+    plan = sizing.plan_leg(50_376, 8.0, {"n": 20, "avg_r": 0.026}, 0, 2, [], "short", risk_usd=470.46, heat_cap_usd=5_000)
+    wanted = plan["notional"] * plan["stop_pct"] / 100
+    assert wanted == pytest.approx(470.46 * plan["edge_mult"] * 1.25, rel=1e-3) and wanted > 503.76
+    capped = sizing.cap_risk(plan, 503.76)
+    assert capped["notional"] * capped["stop_pct"] / 100 == pytest.approx(503.76, abs=0.01)
+    assert capped["risk_capped"] == pytest.approx(503.76 / (plan["notional"] * plan["stop_pct"] / 100), abs=1e-3) and "leg cap ($504" in capped["why"]
+    assert capped["swing_usd"] == pytest.approx(plan["swing_usd"] * capped["risk_capped"], rel=1e-3) and capped["stop_pct"] == plan["stop_pct"]
+    weak = sizing.plan_leg(50_376, 8.0, {"n": 20, "avg_r": 0.026}, 1, 2, [], "short", risk_usd=470.46, heat_cap_usd=5_000)   # the ×0.75 leg sits under the cap
+    assert sizing.cap_risk(weak, 503.76) is weak
+    assert sizing.cap_risk(plan, None) is plan and sizing.cap_risk(plan, 0) is plan                # the budget off, or its cap set to 0: as before
+
+
+def test_the_lane_holds_its_strongest_leg_to_the_budgets_cap(lane, monkeypatch):
+    from trading import risk_budget
+
+    def at_the_cap(book, now=None):                           # the budget at 4.4×: the lane's share per leg IS the 1% cap
+        return {"on": True, "risk_usd": 500.0, "share_usd": 10_000.0, "leg_cap_usd": 500.0, "why": "risk budget: $500 a leg"}
+    monkeypatch.setattr(risk_budget, "leg_risk", at_the_cap)
+    monkeypatch.setattr(sizing, "LEG_CAP_PCT", 25.0)
+    monkeypatch.setattr(engine, "LANE_MAX_NOTIONAL_PCT", 25.0, raising=False)
+    scans = [_scan(f"C{i}USDT", conv=i / 10, ret24=i, oi=i, top_long=50 - i) for i in range(10)]
+    asyncio.run(engine._reversal_lane(scans))
+    c8, c9 = sorted(lane.get_portfolio()["open_trades"], key=lambda t: t["symbol"])
+    assert c9["sizing"]["tilt"] == 1.25 and c9["sizing"]["risk_capped"] == pytest.approx(0.8, abs=0.01)   # $625 wanted, $500 allowed
+    assert c9["risk_usd"] == pytest.approx(500.0, rel=0.02) and "leg cap ($500" in c9["lane_why"]
+    assert c8["risk_usd"] == pytest.approx(375.0, rel=0.02) and "risk_capped" not in c8["sizing"]         # the ×0.75 leg is untouched
