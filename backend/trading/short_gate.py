@@ -57,6 +57,13 @@ Books gated: the reversal lane and its mirrors (composite, prop, the index leg),
 one flag away), the unlock and event books' own hedges and supply shorts (event-driven, not a regime bet), and the
 cascade book (long by construction). SHORT_GATE=off disables it; SHORT_GATE=ma20 drops the week condition;
 SHORT_GATE_BREADTH=0 drops the thrust.
+
+One refused short is one record (daily review, 2026-12-02). A lane that keeps asking for the same leg (the weekly basket
+retries a missing leg every pass) was written once per quarter hour: on 12-01 the gate was shut for twenty hours and the
+record took 166 rows of two coins (AAVE, QNT) against 10 for the reversal lane's whole day — enough to fill the 40-row
+verdict with two shorts. A refusal of the same book and coin within RETRY_S of the one before is that short asked for
+again: it is not written, and the rows already stored are read as their first (records(); every stored row stays in
+raw_records()). The 25 rows settled before this were all separate shorts and count as before.
 """
 from __future__ import annotations
 
@@ -74,6 +81,7 @@ BREADTH = float(os.getenv("SHORT_GATE_BREADTH", "0"))             # shorts off w
 BACK_N = int(os.getenv("SHORT_GATE_BACK_N", "40"))
 BACK_PCT = float(os.getenv("SHORT_GATE_BACK_PCT", "0.5"))
 HOLD_H = 24
+RETRY_S = 1800                         # the same book and coin refused again within this long of the last time: one short, asked for again
 FEE_RT_PCT = 0.10
 WHY = "short_gate"
 THRUST = f", and fewer than {BREADTH:.0%} of the large coins up on the day" if BREADTH > 0 else ""
@@ -136,9 +144,12 @@ async def refuse(book: str, symbol: str, now: float, price: float | None, why: s
     why = why or (await state(now))["why"]
     cause = "thrust" if why.startswith("shorts gated (thrust)") else "trend"         # which condition refused it — each is judged on its own
     if price:
-        key = f"{book}:{symbol}:{int(now // 900)}"                     # one record per book, coin and quarter hour
+        key = f"{book}:{symbol}:{int(now // 900)}"                     # one record per book, coin and quarter hour…
         try:
-            if not kv.get_sync(_k("refused", key)):
+            seen = {k: t for k, t in (kv.get_sync(_k("last")) or {}).items() if now - t <= 2 * RETRY_S}   # when each book last asked for each coin
+            last = seen.get(f"{book}:{symbol}")
+            kv.set_sync(_k("last"), {**seen, f"{book}:{symbol}": now})
+            if not (last is not None and now - last <= RETRY_S) and not kv.get_sync(_k("refused", key)):   # not a short asked for again (RETRY_S)
                 kv.set_sync(_k("refused", key), {"book": book, "symbol": symbol, "opened_ts": now, "price": price, "why": why, "cause": cause, "result": None})
                 idx = kv.get_sync(_k("index")) or []
                 kv.set_sync(_k("index"), (idx + [key])[-3000:])
@@ -152,7 +163,7 @@ async def settle(now: float | None = None) -> int:
     from experiments.index_shadow import price_at
     now = now or time.time()
     done = 0
-    for key in kv.get_sync(_k("index")) or []:
+    for key in kv.get_sync(_k("index")) or []:                        # every stored row is scored, the repeats too: nothing stored is skipped
         rec = kv.get_sync(_k("refused", key))
         if not rec or rec.get("result") or rec["opened_ts"] + HOLD_H * 3600 + 300 > now:
             continue
@@ -165,8 +176,21 @@ async def settle(now: float | None = None) -> int:
     return done
 
 
-def records() -> list[dict]:
+def raw_records() -> list[dict]:
+    """Every stored row, the repeats of one refused short included."""
     return [r for r in (kv.get_sync(_k("refused", key)) for key in (kv.get_sync(_k("index")) or [])) if r]
+
+
+def records() -> list[dict]:
+    """The refused shorts, one row each: a row within RETRY_S of the row before it for the same book and coin is the same
+    short asked for again, and the first row (the price it was first refused at) stands for the run."""
+    out, seen = [], {}
+    for r in sorted(raw_records(), key=lambda r: r["opened_ts"]):
+        k = (r["book"], r["symbol"])
+        if k not in seen or r["opened_ts"] - seen[k] > RETRY_S:
+            out.append(r)
+        seen[k] = r["opened_ts"]
+    return out
 
 
 def _stats(xs: list[float]) -> dict:
@@ -194,7 +218,7 @@ def record() -> dict:
     else:
         verdict = f"gate stands — the refused shorts averaged {mean:+.2f}% over 24h"
     flip = _stats([-(x + FEE_RT_PCT) - FEE_RT_PCT for x in pct])                     # the same names bought instead, net of their own round trip
-    return {"refused": len(rows), "settled": len(done), "last": s, "flip": flip,
+    return {"refused": len(rows), "settled": len(done), "repeats": len(raw_records()) - len(rows), "last": s, "flip": flip,
             "by_cause": {c: _stats([r["result"]["short_pct"] for r in done if (r.get("cause") or "trend") == c]) for c in ("trend", "thrust")},
             "halves_pct": [round(sum(pct[:half]) / half, 3) if half else None, round(sum(pct[half:]) / (len(pct) - half), 3) if len(pct) - half else None],
             "by_book": {b: _stats([r["result"]["short_pct"] for r in done if r["book"] == b]) for b in sorted({r["book"] for r in rows})},

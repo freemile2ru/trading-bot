@@ -21,7 +21,7 @@ DOWN_WEEK_UP = {"btc_trend": "down", "btc_7d_pct": 1.4}
 def _clear():
     for key in kv.get_sync(short_gate._k("index")) or []:
         kv.delete_sync(short_gate._k("refused", key))
-    kv.delete_sync(short_gate._k("index"))
+    kv.delete_sync(short_gate._k("index"), short_gate._k("last"))
 
 
 def test_the_rule_reads_btc_and_fails_open_without_it():
@@ -102,6 +102,37 @@ def test_refused_shorts_are_written_once_and_scored_as_shorts(monkeypatch):
     asyncio.run(short_gate.refuse("auto:reversal", "SOLUSDT", now + 1000, 100.0, "x"))
     asyncio.run(short_gate.settle(time.time()))
     assert not short_gate.record()["wrong"] and "gate stands" in short_gate.record()["verdict"]
+    _clear()
+
+
+def test_a_short_asked_for_again_every_pass_is_one_refused_short_not_one_a_quarter_hour(monkeypatch):
+    """2026-12-01: the weekly basket retried two gated legs every pass for twenty hours and the record took 166 rows of
+    two coins (10 for the reversal lane's day) — the 40-row verdict would have been two shorts. A refusal within RETRY_S of
+    the last one for the same book and coin is not written; rows stored before the fix are read as their first."""
+    _clear()
+    from experiments import index_shadow
+    t0 = time.time() - 3 * 86400
+
+    async def price_at(symbol, ts):
+        return 90.0
+    monkeypatch.setattr(index_shadow, "price_at", price_at)
+    for i in range(80):                                                                      # a pass every 15 minutes for 20 hours
+        asyncio.run(short_gate.refuse("auto:weekly", "AAVEUSDT", t0 + i * 900, 100.0 + i, "shorts gated — test"))
+    asyncio.run(short_gate.refuse("auto:reversal", "AAVEUSDT", t0 + 900, 100.0, "shorts gated — test"))   # another book's short of the coin is its own
+    rows = short_gate.records()
+    assert sorted((r["book"], r["price"]) for r in rows) == [("auto:reversal", 100.0), ("auto:weekly", 100.0)]   # the first refusal's price
+    asyncio.run(short_gate.refuse("auto:weekly", "AAVEUSDT", t0 + 79 * 900 + short_gate.RETRY_S + 60, 120.0, "shorts gated — test"))
+    assert len(short_gate.records()) == 3                                                    # asked for again after a pause: a new refused short
+    for i in range(1, 6):                                                                    # rows stored before the fix: read as one, none deleted
+        key = f"auto:weekly:QNTUSDT:{int((t0 + i * 900) // 900)}"
+        kv.set_sync(short_gate._k("refused", key), {"book": "auto:weekly", "symbol": "QNTUSDT", "opened_ts": t0 + i * 900, "price": 50.0 + i,
+                                                    "why": "x", "cause": "trend", "result": None})
+        kv.set_sync(short_gate._k("index"), (kv.get_sync(short_gate._k("index")) or []) + [key])
+    assert len(short_gate.raw_records()) == 8 and len(short_gate.records()) == 4
+    asyncio.run(short_gate.settle(time.time()))
+    rec = short_gate.record()
+    assert rec["refused"] == 4 and rec["settled"] == 4 and rec["repeats"] == 4 and rec["last"]["n"] == 4
+    assert rec["by_book"]["auto:weekly"]["n"] == 3
     _clear()
 
 
