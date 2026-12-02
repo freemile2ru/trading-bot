@@ -146,6 +146,13 @@ def session_today(now: float) -> dict:
 HISTORY_DAYS = 10                      # enough closed 30-minute candles for the HTF ATR and a prior week for its levels
 BAR_S = 300
 ENTRY_LATE_S = float(os.getenv("AUCTION_ENTRY_LATE_S", "150"))   # an entry is taken only this soon after its bar closed; later it is logged as missed
+# 2026-12-02 (daily review): the book's tick has its own one-minute loop (scanner/scheduler.start). It used to hang on the
+# watchlist pass — first in experiments/books.monitor_all since 11-27 — but that pass takes about three minutes on the Mac
+# (1.5 to 5.5 between starts on 12-01, by the log), so a bar was often first read after ENTRY_LATE_S: in the first two
+# sessions of the live record (11-30, 12-01) five entries of twenty decided were logged "missed" (read 3–5 minutes late)
+# and no trade was taken. AUCTION_OWN_LOOP=false puts the tick back on the watchlist pass.
+OWN_LOOP = os.getenv("AUCTION_OWN_LOOP", "true").lower() != "false"
+TICK_S = 60
 CATCH_UP_BARS = int(os.getenv("AUCTION_CATCH_UP_BARS", "6"))     # closed bars the loop may have skipped and still walks, in order, before the latest
 VARIANTS_BACK_DAYS = 5                                           # session days the forward record scores late (a restart, a paused book)
 LOG_KEEP = 60
@@ -536,7 +543,8 @@ def variants_forward() -> dict:
 
 
 async def tick(now: float | None = None) -> list[dict]:
-    """Every minute: in the New York session, once each 5-minute bar closes, run the sequence for every symbol."""
+    """Every minute, on its own loop (OWN_LOOP): in the New York session, once each 5-minute bar closes, run the sequence
+    for every symbol."""
     from experiments import books
     now = now or time.time()
     if not books.ENABLED:

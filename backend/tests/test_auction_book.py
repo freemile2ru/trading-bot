@@ -405,3 +405,37 @@ def test_the_direction_cap_is_applied_to_the_days_scored_trades(monkeypatch):
     out = auction.same_side_filter(rows)
     assert [(r["symbol"], r["entry_ts"]) for r in out if r["variant"] == "live"] == [("A", 100), ("B", 110), ("D", 130), ("C", 450)]
     assert sum(1 for r in out if r["variant"] == "next_open") == 3
+
+
+def test_the_tick_runs_on_its_own_loop_and_not_inside_the_watchlist_pass(monkeypatch):
+    """2026-12-02: the watchlist pass takes about three minutes on the Mac, an entry is good for 2.5 after its bar closes —
+    five of twenty entries were "missed" in the first two sessions of the live record. The tick has its own loop."""
+    from scanner import scheduler
+    calls = []
+
+    async def tick(now=None):
+        calls.append(1)
+        return []
+    monkeypatch.setattr(auction, "tick", tick)
+
+    async def started():
+        monkeypatch.setattr(scheduler, "_tasks", [])
+        scheduler.start()
+        names = [t.get_name() for t in scheduler._tasks]
+        for t in scheduler._tasks:                              # cancelled before any of them has run
+            t.cancel()
+        await asyncio.gather(*scheduler._tasks, return_exceptions=True)
+        return names
+
+    monkeypatch.setattr(auction, "OWN_LOOP", True)
+    assert "auction-tick" in asyncio.run(started())
+    monkeypatch.setattr(auction, "OWN_LOOP", False)             # the switch: back on the watchlist pass, no loop of its own
+    assert "auction-tick" not in asyncio.run(started())
+
+    async def one_loop_pass():
+        task = asyncio.create_task(scheduler._loop("auction", auction.TICK_S, auction.tick))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    asyncio.run(one_loop_pass())
+    assert calls == [1]                                         # the loop calls the tick
