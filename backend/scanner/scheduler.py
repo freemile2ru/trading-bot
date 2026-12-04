@@ -452,10 +452,6 @@ def start() -> None:
     if auction.OWN_LOOP:
         # The Mentor book reads each 5-minute bar within a couple of minutes of its close; the watchlist pass takes longer than that.
         _tasks.append(asyncio.create_task(_loop("auction", auction.TICK_S, auction.tick, initial_delay=50), name="auction-tick"))
-    from experiments import reversal_index
-    if reversal_index.MARK_LOOP:
-        # The index leg's stop fills at the level it is first read past; the watchlist pass reads it every three to five minutes.
-        _tasks.append(asyncio.create_task(_loop("reversal-index", reversal_index.MARK_S, reversal_index.mark, initial_delay=55), name="reversal-index-mark"))
     _tasks.append(asyncio.create_task(_loop("labels", 3600, _label_readings, initial_delay=300), name="signal-labels"))
     _tasks.append(asyncio.create_task(_loop("debriefs", 900, _run_debriefs, initial_delay=180), name="trade-debriefs"))
     from trading import guards
