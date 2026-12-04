@@ -38,6 +38,14 @@ FRESH_S = 30 * 60                                                   # a slot fir
 VERDICT_N = 40
 MIN_GAP_R = 0.1
 MIN_COMPONENTS = 12                                                 # fewer priced components than this: no level, no mark
+# 2026-12-04 (daily review): an open leg is marked on its own one-minute loop (scanner/scheduler.start → mark()). The leg
+# has no 1-minute bars to walk, so its stop fills at the level of the first read past it, and the only read was the tick
+# at the end of experiments/books.monitor_all — a pass that takes three to five minutes on the Mac. Both stop-outs of
+# 12-03 were read late (the index's 1-minute closes crossed the stops 1.4 and 4.5 minutes before the fills) and lost
+# 1.29R and 1.46R, about $280 more than the 4% stop allows; the coin legs they are paired with fill at their stop.
+# The rule is unchanged (same slots, size, stop and exits). REVERSAL_INDEX_MARK_LOOP=false: the tick is the only read again.
+MARK_LOOP = os.getenv("REVERSAL_INDEX_MARK_LOOP", "true").lower() != "false"
+MARK_S = 60
 
 
 def _k(*parts: str) -> str:
@@ -150,6 +158,26 @@ def _risk(t: dict) -> float:
         return float(r)
     plan = t.get("sizing") or {}
     return float(plan.get("notional") or t.get("notional_usd") or 0.0) * float(plan.get("stop_pct") or 0.0) / 100
+
+
+async def mark(now: float | None = None) -> dict:
+    """An open leg against its stop at the index level now — nothing else: no leg is opened here and none is closed with
+    its slot (that is the tick). Costs nothing while the book is off or holds no leg."""
+    from experiments import books
+    from trading import book_switches
+    if not books.ENABLED or not book_switches.enabled(BOOK):
+        return {"skipped": "off"}
+    w = books.WALLETS.get(BOOK)
+    if w is None or not w.get_portfolio()["open_trades"]:
+        return {"skipped": "no open leg"}
+    lvl, parts = await level(now)
+    if lvl is None:
+        return {"skipped": f"index unpriced ({parts['priced']} of {parts['of']} components)"}
+    events = await asyncio.to_thread(w.process_paths, {SYMBOL: {"bars": [], "price": lvl}})
+    for e in events:
+        if e.get("type") == "closed":
+            logger.info("Reversal index leg closed on the one-minute mark at %.2f (%s)", lvl, (e.get("trade") or {}).get("close_reason"))
+    return {"level": lvl, "closed": sum(1 for e in events if e.get("type") == "closed")}
 
 
 async def tick(now: float | None = None) -> dict:

@@ -118,3 +118,54 @@ def test_the_index_has_candles_and_a_ticker_built_from_its_components(monkeypatc
     monkeypatch.setattr(derivatives_client, "fetch_klines_range", klines)
     t = asyncio.run(ri.ticker())
     assert t["last"] == 112.0 and t["change_pct"] == pytest.approx(12.0) and t["high"] == 120.0 and t["low"] == 90.0 and t["mark"] == 112.0
+
+
+def test_an_open_leg_is_marked_against_its_stop_between_ticks(setup):
+    """2026-12-04: the tick hangs on a pass that takes three to five minutes on the Mac, and the leg's stop fills at the
+    level of the first read past it — both 12-03 stop-outs were read late and lost 1.29R and 1.46R. mark() is that read,
+    once a minute on its own loop; it opens nothing and does not close a leg with its slot."""
+    w, auto, prices = setup
+    now = time.time()
+    assert asyncio.run(ri.mark(now)) == {"skipped": "no open leg"}
+    _coin_leg(auto, "ZECUSDT", "7", now)
+    assert asyncio.run(ri.mark(now)) == {"skipped": "no open leg"} and not w.get_portfolio()["open_trades"]     # only the tick opens
+    asyncio.run(ri.tick(now))
+    leg = w.get_portfolio()["open_trades"][0]
+    for s in COMPS:
+        prices[s] = 10.2                                           # +2%: inside the 4% stop
+    assert asyncio.run(ri.mark(now + 60))["closed"] == 0 and w.get_portfolio()["open_trades"]
+    for t in auto.get_portfolio()["open_trades"]:                  # the slot ends: still the tick's business, not the mark's
+        auto.close_trade_manually(t["id"], 100.0, "manual")
+    assert asyncio.run(ri.mark(now + 90))["closed"] == 0 and w.get_portfolio()["open_trades"]
+    for s in COMPS:
+        prices[s] = 10.41                                          # the first read past the stop (104.0): filled here, not minutes on
+    assert asyncio.run(ri.mark(now + 120))["closed"] == 1
+    closed = w.all_trades()["closed"][-1]
+    assert closed["close_reason"] == "stop_loss" and closed["exit_trigger_price"] == pytest.approx(104.1, rel=0.002)
+    assert -closed["pnl_usd"] / leg["risk_usd"] < 1.1              # about the one R the stop stands for
+    for s in COMPS:
+        prices[s] = None
+    assert asyncio.run(ri.mark(now + 180)) == {"skipped": "no open leg"}
+
+
+def test_the_mark_has_its_own_loop_behind_a_switch(setup, monkeypatch):
+    from scanner import scheduler
+
+    async def started():
+        monkeypatch.setattr(scheduler, "_tasks", [])
+        scheduler.start()
+        names = [t.get_name() for t in scheduler._tasks]
+        for t in scheduler._tasks:                                 # cancelled before any of them has run
+            t.cancel()
+        await asyncio.gather(*scheduler._tasks, return_exceptions=True)
+        return names
+
+    monkeypatch.setattr(ri, "MARK_LOOP", True)
+    assert "reversal-index-mark" in asyncio.run(started())
+    monkeypatch.setattr(ri, "MARK_LOOP", False)                    # the switch: the tick is the only read again
+    assert "reversal-index-mark" not in asyncio.run(started())
+
+
+def test_the_mark_does_nothing_while_the_book_is_off(setup, monkeypatch):
+    monkeypatch.setattr(book_switches, "enabled", lambda name: False)
+    assert asyncio.run(ri.mark()) == {"skipped": "off"}
