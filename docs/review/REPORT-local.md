@@ -4,19 +4,18 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
 
 ## Summary
 
-- Since 11-28 (read 12-06 at 02:00 UTC): the Mac −$2,740, production +$3,158. 12-05 itself was +$804 on the Mac and
-  +$852 on production (BTC about $43,000, down 27% on the week). Of the Mac's loss, the books only the Mac runs are
-  −$1,304 (+$716 on the day: the index leg +$688, composite +$187).
+- Since 11-28 (read 12-07 at 02:00 UTC): the Mac −$2,971, production +$2,417. 12-06 itself was −$231 on the Mac and
+  −$741 on production (most coins rose against the shorts; production's SOL and XRP shorts lost $1,035). Of the
+  Mac's loss, the books only the Mac runs are −$1,434.
 - **Nothing can be deployed to production until you renew a token** (found 12-04, unchanged). Production is healthy
   on the 12-02 version. One fix waits on a branch for it (the reversal index book's late stop read).
-- A forward record finished on 12-05: the burst books' trend/range gate, 40 refused entries, "gate stands" (they
-  averaged −0.78% each). Nothing changes.
-- The gap between the machines is mostly two lanes only the Mac has had legs in since 11-28: the weekly basket
-  (−$763) and the unlock pair (−$314, still being put back each time its profit lock closes it). The reversal lane
-  itself is −$859 on the Mac.
-- Nine things need you (below): the registry token first, then the unlock re-opening, the 2% legs, the prop book's
-  reading, the profit lock on production's sell-the-rip, the Mentor book's stop-distance check, the loss breaker and
-  the losing-streak guard, the allocator, the stopped composite shadow.
+- The burst books' trend/range gate finished at 40 refusals on 12-05 reading "gate stands"; a day later its line
+  reads "gate wrong" because of one refused entry that rose 36%. The gate was left on and the question is yours.
+- The Mac's prop copy passed 90 trades and reads "inconclusive" (+$856, t 1.05); production's reads "edge shown"
+  (+$1,085). The gap between the machines is still mostly the weekly basket (−$763) and the unlock pair (−$369).
+- Ten things need you (below): the registry token first, then the burst gate's verdict, the unlock re-opening, the
+  2% legs, the prop book's reading, the profit lock on production's sell-the-rip, the Mentor book's stop-distance
+  check, the loss breaker and the losing-streak guard, the allocator, the stopped composite shadow.
 
 ## Changes shipped
 
@@ -63,6 +62,15 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   The review may not touch secrets, so: create a new token (read access to packages), store it in that parameter,
   and re-run the latest Deploy run. Until then the reviewers push notes only and hold code on `held/…` branches.
   Recommendation: give the new token no expiry, or a year.
+- **The burst gate's verdict changed sign the day after it finished (2026-12-07).** The trend/range gate on the
+  burst books was to be judged on 40 refused entries. It reached 40 on 12-05: they averaged −0.78% each, "gate
+  stands". The line is recomputed over every later refusal too, and five more on 12-06 (one of them AVAAI, +36.4%
+  in four hours) moved the average to +0.05%: "gate wrong". Without that one entry the other 44 average −0.78%.
+  The runbook says to switch the gate off on "gate wrong". It was left on: the registered count was 40 and read
+  "gate stands", the new reading rests on a single entry, and no code can be deployed at the moment anyway. All 45
+  refusals are longs refused in a down-trend.
+  Recommendation: keep the gate, take the reading at 40 as the verdict, and have the line fixed at its first 40
+  with the later refusals shown beside it. If you would rather keep counting, name the number (say 100).
 - **The unlock lane puts a pair back every time its profit lock closes the short (found 2026-12-05).** The lane
   copies the unlock book's pair (short the coin, long BTC) and holds it to the unlock. Since 11-17 the short also
   carries the profit lock. When the lock closes the short, the lane unwinds the hedge, sees that the unlock book
@@ -77,6 +85,8 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   Update 12-06: seven more pairs on 12-05, and the BTC hedge now also closes on its own profit lock and is put
   back alone (four times). Since the first re-opening: 16 re-opened shorts +$479, 21 hedges −$529, the open pair
   +$18: about −$32, of which about $65 is fees. The lane's record counts eighteen RAVE shorts for one unlock.
+  Update 12-07: on 12-06 the re-opened short went to its full stop (−$238), the hedge was closed and put back twice,
+  and the pair was opened again at 17:10. Since the first re-opening: about −$124; nineteen RAVE shorts counted.
   Recommendation: do the same here (once the lock has closed the short, the pair is finished for that unlock).
 - **The weekly and unlock lanes risk about 2% of the book a leg (noted 2026-12-01; it cost $981 the same day).** Your
   1% per-leg cap lives in the risk budget and covers the reversal lane and the copy books. The autotrader's
@@ -95,6 +105,9 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   −$1,016 on the Mac's autotrader since 11-28; production, with no leg in either, is +$1,587.
   Update 12-06: the two lanes are −$1,077 on the Mac's autotrader since 11-28; production, with no leg in either,
   is +$2,149.
+  Update 12-07: Monday's basket opened a TRUMP short with $950 at the stop on the Mac and asked for three more the
+  same size (DOT, FIL, PENGU), refused by the limit for all shorts; the reversal lane is left room for about one
+  leg. The two lanes are −$1,132 on the Mac's autotrader since 11-28; production, with no leg in either, +$1,676.
   Recommendation: bring every leg of the book under the 1% cap; it is a one-line change.
 - **Production's prop book reads "edge shown" (2026-12-04).** 45 closed trades, +$763, +$17 a trade, t 1.9; its
   line was 40 trades. The Mac's copy: 72 trades, +$962, t 1.3, still "extending to 90". The last two days carry it
@@ -103,7 +116,12 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   Update 12-05: 52 trades, +$826 on production; the Mac's copy 77 trades, +$834, t 1.1.
   Update 12-06: 61 trades, +$1,127 on production (two more closed by hand, sixteen in all since 11-29); the Mac's
   copy 86 trades, +$918, t 1.2: four from 90.
-  Recommendation: wait for the Mac's copy to reach 90 trades before buying it; nothing changes meanwhile.
+  Update 12-07: the Mac's copy has reached its count: 94 trades, +$856, +$9 a trade, t 1.05, "inconclusive".
+  Production: 70 trades, +$1,085, t 2.2, "edge shown". Same rules, same entries; the difference is fills, a few
+  different picks and the sixteen hand closes on production. Together it is a book that makes about $10 a trade
+  on $105 at risk, in three weeks of a falling market, not yet told apart from chance on the longer record.
+  Recommendation: do not buy the challenge yet; read it again after the book has traded through a week in which
+  BTC rises.
 - **Sell-the-rip on production is not the book you promoted (found 2026-11-30).** Its record on the Mac (+$267 over
   46 trades) is "hold four hours, no profit lock". Production puts the profit lock on every book (your "all our
   trades" switch of 11-05), so there a trade is closed as soon as a small gain slips back: nine wins of about $9 and
@@ -117,6 +135,7 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   without the lock: 66 trades, +$461.
   Update 12-05: 79 trades, −$79 (56 wins). The Mac's copy without the lock: 68 trades, +$422.
   Update 12-06: 84 trades, −$90 (60 wins). The Mac's copy without the lock: 71 trades, +$328.
+  Update 12-07: 89 trades, −$131. The Mac's copy without the lock: 76 trades, +$235 (five losses on 12-06).
   Recommendation: take the lock off the burst books on production so it trades the rule that earned the promotion.
 - **The Mentor book refuses trades for a stop it would never use (found 2026-12-03).** It skips an entry whose stop
   is nearer than one bar's average range, but checks that before widening the stop to the 1.5% minimum, after which
@@ -156,50 +175,55 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
 
 | Record | Count | Reading so far |
 |---|---|---|
-| Burst short books (extended to 90 trades) | 71 and 66 on the Mac | burst_rip +$328, 55% wins, t 1.1. burst_down −$163, 41% wins, t −0.6. Production's own burst_rip: 84 trades, −$90 (with the profit lock, see "For your decision") |
+| Burst short books (extended to 90 trades) | 76 and 67 on the Mac | burst_rip +$235, 51% wins, t 0.8. burst_down −$130, 42% wins, t −0.5. Production's own burst_rip: 89 trades, −$131 (with the profit lock, see "For your decision") |
 | Short gate (40 refused shorts settled) | 37 of 40 on the Mac, 24 of 40 on production | no new refusal since 12-01 (the gate has been open). The refused shorts would mostly have made money (29 of 37, +3.6% average, t 1.4; production 21 of 24, +3.7%). At 40 it will very likely read "gate wrong for this market"; by its own text that is reported, not acted on. 33 of the 37 were refused on two days (11-27, 12-01), so it is nearer two events than 37 |
-| Burst trend/range gate (40 refused entries settled) | **finished 12-05: 40 of 40** (41 refused) | **"gate stands"**: the refused entries averaged −0.78% each, 17 of 40 went up (burst_up 33, −0.79%; burst_dip 7, −0.74%). The verdict asks for a change only on "gate wrong", so nothing changes. All 40 were longs refused in a down-trend; the gate has not yet been tested in an up-trend |
-| Composite book (40 legs and 20 days) | 81 legs, 17 of 20 days | −$809, −$48 a day; needs ≥ $150 a day. $1,169 above the level where it stops opening legs |
+| Burst trend/range gate (40 refused entries settled) | **finished 12-05 at 40: "gate stands"** (−0.78% each); 45 settled at the 12-07 read | the line now reads "gate wrong", +0.05% each, because it goes on counting: one of five new refusals rose 36.4% (AVAAI); without it the rest average −0.78%. burst_up 38, +0.19%; burst_dip 7, −0.74%. Gate left on, see "For your decision". All 45 were longs refused in a down-trend |
+| Composite book (40 legs and 20 days) | 89 legs, 18 of 20 days | −$878, −$49 a day; needs ≥ $150 a day. $1,214 above the level where it stops opening legs. Its 20 days are up on 12-09 |
 | Composite wide-floor shadow (40 legs) | **finished at 25 of 40** | the shadow lost 5% of its $50k and stopped on 11-27. The rule written in advance says the wide floor is adopted only if it never goes past that limit, so the 1% floor stays. No change to trading |
-| Reversal index leg (40 slots) | 14 of 40 | −$648. A slot: index −0.03R, coin legs +0.05R (t −0.4). Three good slots in two days (+$229, +$268, +$420). About $280 of the loss is the late read on 12-03 (the fix is waiting, see "Changes shipped") |
-| Mentor book (40 trades from 11-28) | 4 of 40; its "live rule" record 15 of 40 | the book: four losses, −$811, no trade since 12-03 (12-05 was a Saturday). The record: −0.35% a trade, 3 wins. The two differ, see "For your decision" |
-| Weekly near-high book | 34 of 40 | −$287 closed |
+| Reversal index leg (40 slots) | 14 of 40 | −$648. A slot: index −0.03R, coin legs +0.05R (t −0.4). It took none of the six slots on 12-06, most likely refused by its share of the limit for all shorts (not confirmed). About $280 of the loss is the late read on 12-03 (the fix is waiting, see "Changes shipped") |
+| Mentor book (40 trades from 11-28) | 4 of 40; its "live rule" record 15 of 40 | the book: four losses, −$811, no trade since 12-03 (a weekend since). The record: −0.35% a trade, 3 wins. The two differ, see "For your decision" |
+| Weekly near-high book | 38 of 40 | −$77 closed after the 12-07 rebalance |
 | Stock-copy shorts off (30 refusals with an outcome) | 7 refused on the Mac, 3 with an outcome (at the 12-03 read) | all three would have lost (−4.0%, −2.4%, −2.1%); off since 11-28 |
-| Production: prop, stock copies | **61 of 40**, 30 of 40 at the 12-04 read | prop +$1,127, read "edge shown" on 12-04 (see "For your decision"); stock copies: no session on 12-05 |
+| Prop (40, extended to 90 on the Mac) | production **70**, the Mac **94** | production +$1,085, "edge shown" (t 2.2); the Mac +$856, "inconclusive" (t 1.05). See "For your decision" |
+| Production: stock copies | 32 of 40 | +$526 all time, t 0.8; no session at the weekend |
 | Trend-long BTC/ETH | no trades | both coins under their 50-day means |
-| Carry books (about 12-27) | day 38 | all legs open |
+| Carry books (about 12-27) | day 39 | all legs open |
 
 ## Results by book
 
-Closed trades on the Mac. "Last 7 days" is trades closed from 11-29 02:00.
+Closed trades on the Mac. "Last 7 days" is trades closed from 11-30 02:00.
 
 | Book | Trades since 11-28 | Win rate | P&L since 11-28 | Last 7 days | All time |
 |---|---|---|---|---|---|
-| composite | 40 | 60% | +$28 | 39 trades, +$413 | 81, −$809 |
-| reversal_index | 6 | 67% | −$92 | 6, −$92 | 14, −$648 |
+| composite | 48 | 60% | −$41 | 43 trades, +$140 | 89, −$878 |
+| reversal_index | 6 | 67% | −$92 | 5, −$206 | 14, −$648 |
 | auction (Mentor) | 4 | 0% | −$811 | 4, −$811 | 9, −$1,149 |
 | burst_up | 0 | – | $0 | 0 | 80, +$171 |
 | burst_dip | 0 | – | $0 | 0 | 59, −$15 |
-| burst_down | 35 | 31% | −$434 | 26, −$247 | 66, −$163 |
-| burst_rip | 38 | 55% | +$5 | 31, −$35 | 71, +$328 |
+| burst_down | 36 | 33% | −$402 | 21, −$146 | 67, −$130 |
+| burst_rip | 43 | 49% | −$88 | 30, −$32 | 76, +$235 |
 | carry / carry_q | open | – | – | – | open |
 | trend_long | 0 | – | $0 | – | – |
 
-The Mac's local copies of production's books since 11-28: auto −$1,864 (71 trades; by lane: reversal −$859, weekly
-basket −$763, unlock pairs −$314, one event short +$72), prop +$566 (38), copy books −$138 (16).
+The Mac's local copies of production's books since 11-28: auto −$1,884 (82 trades; by lane: reversal −$826, weekly
+basket −$763, unlock pairs −$369, one event short +$72), prop +$503 (46), copy books −$157 (18).
 
 Production, covered here while the cloud reviewer is not running (closed trades):
 
 | Book | Trades since 11-28 | P&L since 11-28 | Last 7 days |
 |---|---|---|---|
-| auto | 40 | +$2,149 | 38, +$2,348 |
-| burst_rip | 84 | −$90 | 82, −$81 |
-| prop | 33 | +$924 | 32, +$893 |
-| copy_trading | 4 | +$23 | 4, +$23 |
+| auto | 49 | +$1,676 | 42, +$2,006 |
+| burst_rip | 89 | −$131 | 72, +$7 |
+| prop | 42 | +$882 | 39, +$693 |
+| copy_trading | 6 | −$162 | 5, −$207 |
 | copy_stocks | 11 | +$152 | 11, +$152 |
 
 ## Incidents
 
+- 2026-12-07: no outage. The cloud reviewer has still not run; production read (read-only): healthy, the 12-02
+  version. No deploy has run since the two failures on 12-04, so no code was pushed. The burst trend/range gate's
+  line changed from "gate stands" to "gate wrong" on one refused entry a day after it finished; the gate was left
+  on (see "For your decision"). No hand closes on production on 12-06.
 - 2026-12-06: no outage. The cloud reviewer has still not run; production read (read-only): healthy, the 12-02
   version. No deploy has run since the two failures on 12-04, so no code was pushed. Two more hand closes on
   production (the ETH shorts on auto and prop, +$542; sixteen since 11-29). The reversal lane shorted STRK at three
@@ -238,6 +262,7 @@ Production, covered here while the cloud reviewer is not running (closed trades)
 
 ## Tested and rejected
 
+- 2026-12-07 — nothing new tested.
 - 2026-12-06 — nothing new tested.
 - 2026-12-05 — nothing new tested.
 - 2026-12-04 — nothing new tested.
