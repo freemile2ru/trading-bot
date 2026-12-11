@@ -312,6 +312,9 @@ async def _monitor(scans: dict[str, dict]) -> None:
         logger.warning("Hold checks failed: %s", e)
 
 
+_hold_waiting: set[str] = set()      # legs due to close that have no price yet — logged once each
+
+
 async def _hold_checks(scans: dict[str, dict]) -> None:
     """Every monitor pass: is each reversal leg still worth holding (autotrader/hold_check.py)? The sweep's scans, when
     this pass has them, give the coin's current reversal score; the leg's tape gives the 24h VWAP and the last hours."""
@@ -327,9 +330,16 @@ async def _hold_checks(scans: dict[str, dict]) -> None:
         hold, why, rule = hold_check.verdict(t, now, scores.get(t["symbol"]), tp)
         if hold:
             continue
-        price = (tp or {}).get("price") or await _live_price(t["symbol"], scans) or t.get("current_price")
+        # A price read now, or no close: the leg's stored mark is as old as the feed's last answer. On 2026-12-10 the Mac
+        # lost Binance for a day and this check closed two legs at the mark it last had (SOL two hours old, HYPE ten;
+        # about $70 kinder than the market, daily review 2026-12-11). Without a price the leg waits for the next pass.
+        price = (tp or {}).get("price") or await _live_price(t["symbol"], scans)
         if not price:
+            if t["id"] not in _hold_waiting:
+                _hold_waiting.add(t["id"])
+                logger.warning("Hold check: %s %s is due to close (%s) but no price can be read — waiting for one", t["direction"], t["symbol"], rule)
             continue
+        _hold_waiting.discard(t["id"])
         await asyncio.to_thread(w.annotate, t["id"], hold_rule=rule, exit_note=f"{rule}: {why}")     # before the close: the record keeps it
         closed = await asyncio.to_thread(w.close_trade_manually, t["id"], price, "hold_check")
         if closed:

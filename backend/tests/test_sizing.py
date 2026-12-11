@@ -220,6 +220,36 @@ def test_the_hold_check_closes_a_leg_the_clock_used_to_keep(lane, monkeypatch):
     assert audit["n"] == 2 and audit["by_exit"]["horizon"]["n"] == 2 and audit["sized_n"] == 2
 
 
+def test_the_hold_check_waits_for_a_price_instead_of_closing_at_the_last_mark(lane, monkeypatch):
+    # the Mac, 2026-12-10: Binance refused it for a day; two legs past their 24 hours were closed at the mark stored before
+    # the refusal (SOL at a price two hours old, HYPE ten hours old). No tape and no live price: the leg stays open.
+    scans = [_scan(f"C{i}USDT", conv=i / 10, ret24=i, oi=i, top_long=50 - i) for i in range(10)]
+    asyncio.run(engine._reversal_lane(scans))
+    legs = lane.get_portfolio()["open_trades"]
+    for t in legs:
+        lane.annotate(t["id"], opened_ts=time.time() - 30 * 3600)
+    lane.update_prices({"C8USDT": 101.0, "C9USDT": 101.0})          # the last mark before the feed went: both underwater
+
+    async def no_tape(symbol, now=None):
+        return None
+
+    async def no_price(sym):
+        return None
+    monkeypatch.setattr(hold_check, "tape", no_tape)
+    monkeypatch.setattr(engine.monitor, "live_price", no_price)
+    asyncio.run(engine._hold_checks({}))
+    p = lane.get_portfolio()
+    assert len(p["open_trades"]) == 2 and p["closed_trades"] == []
+
+    async def back(sym):                                              # the feed answers again, 3% higher than the old mark
+        return 104.0
+    monkeypatch.setattr(engine.monitor, "live_price", back)
+    asyncio.run(engine._hold_checks({}))
+    p = lane.get_portfolio()
+    assert p["open_trades"] == [] and len(p["closed_trades"]) == 2
+    assert all(t["close_reason"] == "hold_check" and t["exit_trigger_price"] == 104.0 for t in p["closed_trades"])
+
+
 def test_the_budgets_leg_cap_holds_after_the_multipliers_and_the_tilt(monkeypatch):
     monkeypatch.setattr(sizing, "LEG_CAP_PCT", 25.0)          # the ledger's notional cap as it is with the budget on
     # production, 2026-11-29 04:03: the budget handed the lane $470 a leg under a $504 cap; ×1.026 for the record and ×1.25
