@@ -50,8 +50,31 @@ The replay is not the monitor's code (trading/exits.apply_bar) but a re-statemen
 mode therefore also prints how often the `live` replay lands within 0.15R of what the book actually booked on the legs
 the rule itself closed; if that is under 70% the recent-period line is not to be relied on.
 
-RESULTS
-  (not run yet — this file was committed with its hypotheses and pass bar first)
+RESULTS (run 2026-12-28, after the commit that registered the above)
+  REJECTED, all four. On the unseen year the live rule is the best of the five exits.
+  Unseen year, the slots the short gate allows (4,485 legs, 2025-10-20 → 2026-09-26), R a leg after costs:
+    live −0.011 · hold −0.018 · no_loss_side −0.018 · tp_033 −0.016 · tp_067 −0.020
+    against live, per day:  hold −0.006 (t −1.2) · no_loss_side −0.005 (t −1.4) · tp_033 −0.003 (t −0.4) · tp_067 −0.007 (t −1.5)
+    Point 1 fails for every variant (no mean above zero); no_loss_side and tp_067 are negative in both halves.
+  Every slot (10,260 legs): the same order, more firmly — hold −0.008 (t −2.3), no_loss_side −0.008 (t −3.1),
+    tp_067 −0.010 (t −3.0), tp_033 level (t 0.1).
+  The "tightened" exit is in the year too: 760 of the 4,485 gated legs, −0.42R each (production: 19 legs, −0.51R). It
+    looks like the leak and is not: the same legs left on their original stop (no_loss_side) lose more. A leg that has
+    been 1% up and comes back a full ATR mostly keeps going; taking half the risk there is the cheaper way out.
+  A fixed take-profit raises the win rate (58.7% at 0.33R against 51.7%) and not the result: it caps the trail's
+    winners (498 legs, +0.37R each) to pay for it.
+  Recent period (production's 213 short legs with a recorded ATR, 11-04 → 12-28, replayed on 5m bars with hand closes
+    ignored): live +0.108R a leg, hold +0.114, no_loss_side +0.104, tp_067 +0.096, tp_033 +0.060; no difference from
+    live reaches t 1.2. The replay check is BELOW its own bar: the `live` replay lands within 0.15R of the booked
+    result on 41 of the 69 legs the rule itself closed (59%, bar 70%), so this line is a direction and no more. The
+    legs it misses are closed in the book by the 24-hour check's rules (reverted, flipped), which the replay does not
+    model, or by a one-minute wick the 5-minute bar hides.
+  Also seen, not a finding of this lab: over the year the short rule itself loses about its costs (−0.011R a leg even
+    gated), as research/short_regime_lab found. No exit here turns that around; the exit is not where the edge is.
+  Left open for a separate look: in the recent replay the rule left alone to 24 hours makes about +0.11R a leg, more
+    than the ledger's +0.06R with 64 hand closes in it. At a 59% replay match that is a question, not a result; the
+    control replays (experiments/control.py) can answer it leg by leg.
+  Decision: nothing changes. The lock stays as it is.
 """
 from __future__ import annotations
 
