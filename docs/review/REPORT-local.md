@@ -422,7 +422,13 @@ Production, covered here while the cloud reviewer is not running (closed trades,
 
 ## Tested and rejected
 
-- 2026-12-28 — nothing new tested. (12-14 to 12-27: no review ran.)
+- 2026-12-28 — **changing the reversal shorts' profit lock** (the owner's question about the losses of 12-04 and
+  12-06): holding the original stop, never tightening the stop on the losing side, and a fixed take-profit at 0.33R
+  or 0.67R all do worse than the live lock on a year the idea was not found on (4,485 gated legs; t −0.4 to −1.5,
+  to −3.1 on every slot). The "tightened stop" exits look like the leak and are not: left on the original stop the
+  same legs lose more. `backend/research/exit_lock_lab.py`. Also read on production's 233 shorts and not built: no
+  short after BTC has bounced (those shorts were the best cell) and one trade per coin per 24 hours (repeat shorts
+  still made +0.05R). (12-14 to 12-27: no review ran.)
 - 2026-12-13 — nothing new tested.
 - 2026-12-12 — nothing new tested.
 - 2026-12-11 — nothing new tested.
