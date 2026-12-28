@@ -6,6 +6,7 @@ import { fmtUsd, fmtUsdSigned } from '../utils/format'
 import { LedgerSwitch } from './ui/LedgerSwitch'
 import { useLedger } from '../hooks/useLedger'
 import { GuardsPanel } from './GuardsPanel'
+import { MasterSwitch } from './MasterSwitch'
 import type { Book, BookVerdict, BooksResponse } from '../types/books'
 
 const KIND: Record<Book['kind'], { label: string; cls: string }> = {
@@ -201,6 +202,8 @@ export function BooksPage() {
         <LedgerSwitch />
       </section>
       {error && <p className="text-xs text-red-400">{error}</p>}
+
+      <MasterSwitch openCount={data?.books.reduce((n, b) => n + b.open, 0) ?? 0} onChanged={load} />
 
       <GuardsPanel />
 

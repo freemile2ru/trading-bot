@@ -10,6 +10,7 @@ import { TradeDrawer } from './TradeDrawer'
 import { RetiredSwitch } from './ui/RetiredSwitch'
 import { useIncludeRetired } from '../hooks/useIncludeRetired'
 import { TradeCharts, TradeResearch } from './TradeAnalytics'
+import { PnlCalendar } from './PnlCalendar'
 
 const SYSTEM_TONE: Record<SystemKey, string> = {
   auction: 'bg-amber-900/30 text-amber-200 border-amber-800/60',
@@ -57,7 +58,7 @@ const SYSTEM_TONE: Record<SystemKey, string> = {
 }
 const MODES = [['', 'Paper & live'], ['paper', 'Paper'], ['live', 'Live']] as const
 const PERIODS = [['', 'All time'], ['1', '24h'], ['7', '7 days'], ['30', '30 days']] as const
-const VIEWS = [['table', 'Trades'], ['charts', 'Charts'], ['research', 'Research']] as const
+const VIEWS = [['table', 'Trades'], ['calendar', 'Calendar'], ['charts', 'Charts'], ['research', 'Research']] as const
 type View = typeof VIEWS[number][0]
 
 export function fmtHold(min: number | null): string {
@@ -211,7 +212,7 @@ export function TradesPage({ onChart }: { onChart?: (system: SystemKey, id: stri
 
   // Charts and research use the same filters as the table (paging and sorting aside).
   useEffect(() => {
-    if (view === 'table') return
+    if (view === 'table' || view === 'calendar') return
     let cancelled = false
     setAnalyticsLoading(true)
     const fetchIt = () => api.trades.analytics(query)
@@ -349,7 +350,10 @@ export function TradesPage({ onChart }: { onChart?: (system: SystemKey, id: stri
 
       {drawer && <TradeDrawer system={drawer.system} id={drawer.id} onClose={() => setDrawer(null)} />}
 
-      {view !== 'table' && (analytics ? (
+      {/* Daily P&L for the system and ledger chosen above; the other filters apply to the table and charts only */}
+      {view === 'calendar' && <PnlCalendar system={system} mode={mode} includeRetired={includeRetired} onOpenDay={d => { window.location.hash = `#journal/${d}` }} />}
+
+      {(view === 'charts' || view === 'research') && (analytics ? (
         <div className="relative" aria-busy={analyticsLoading}>
           {analyticsLoading && (
             <div className="sticky top-2 z-10 flex justify-center pointer-events-none">

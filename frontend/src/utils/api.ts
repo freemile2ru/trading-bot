@@ -7,6 +7,7 @@ import type { LabSummary, SignalScores, StrategyLabResults, SwingReview } from '
 import type { RejectedResearch, RetiredExperiment } from '../types/retired'
 import type { DebriefSummary, TradeDebrief } from '../types/debrief'
 import type { Book, BooksResponse } from '../types/books'
+import type { CloseAllResult, JournalEntry, JournalPage, MasterState, PnlCalendar } from '../types/journal'
 import type { MarketSummary } from '../types/markets'
 import type { GuardsStatus } from '../types/guards'
 import type { CalendarPage, CalendarStatus, MarketState, WatchdogStatus } from '../types/ops'
@@ -73,6 +74,12 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
+  if (!res.ok) await fail(res, path)
+  return res.json()
+}
+
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   if (!res.ok) await fail(res, path)
   return res.json()
 }
@@ -145,6 +152,13 @@ export const api = {
   },
   trades: {
     all: (f: TradeFilters) => get<TradesResponse>(`/trades/all?${historyQuery(f as Record<string, unknown>)}`),
+    calendar: (f: { month?: string; system?: string; mode?: string; include_retired?: boolean }) =>
+      get<PnlCalendar>(`/trades/calendar?${historyQuery({ ...f, include_retired: f.include_retired || undefined })}`),
+    journal: (f: { days?: number; before?: string; system?: string; mode?: string; include_retired?: boolean } = {}) =>
+      get<JournalPage>(`/trades/journal?${historyQuery({ ...f, include_retired: f.include_retired || undefined })}`),
+    journalDay: (date: string, f: { system?: string; mode?: string; include_retired?: boolean } = {}) =>
+      get<JournalEntry>(`/trades/journal/${date}?${historyQuery({ ...f, include_retired: f.include_retired || undefined })}`),
+    journalNote: (date: string, note: string) => put<{ date: string; note: string }>(`/trades/journal/${date}`, { note }),
     analytics: (f: TradeFilters) => {
       const { system, mode, symbol, direction, result, exit_reason, date_from, date_to, include_retired } = f
       return get<TradeAnalytics>(`/trades/analytics?${historyQuery({ system, mode, symbol, direction, result, exit_reason, date_from, date_to, include_retired: include_retired || undefined } as Record<string, unknown>)}`)
@@ -255,6 +269,9 @@ export const api = {
   books: {
     list: (ledger = 'both') => get<BooksResponse>(`/books?ledger=${ledger}`),
     set: (name: string, enabled: boolean) => post<Book>(`/books/${name}`, { enabled }),
+    master: () => get<MasterState>('/books/master'),
+    masterPause: (paused: boolean) => post<MasterState>('/books/master/pause', { paused }),
+    closeAll: (confirm: string, pause = true) => post<CloseAllResult>('/books/master/close-all', { confirm, pause }),
   },
   news: {
     feed: (f: NewsFilters = {}) => {

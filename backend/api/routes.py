@@ -8,7 +8,7 @@ import time
 
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from oracle.pipeline import run_oracle
 from fastapi.responses import Response, StreamingResponse
@@ -462,6 +462,56 @@ async def trades_analytics(
     filters = {"system": system, "mode": mode, "symbol": symbol, "direction": direction, "result": result,
                "exit_reason": exit_reason, "date_from": date_from, "date_to": date_to, "include_retired": include_retired}
     return await asyncio.to_thread(trade_analytics.analytics, filters)
+
+
+@router.get("/trades/calendar")
+async def trades_calendar(
+    month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
+    system: str | None = Query(None, pattern=SYSTEM_PATTERN),
+    mode: str | None = Query(None, pattern="^(paper|live)$"),
+    include_retired: bool = Query(False),
+):
+    """Each UTC day of a month with its realised net P&L and the split by system (trading/journal.py)."""
+    from trading import journal
+    return await asyncio.to_thread(journal.calendar, month, system, mode, include_retired)
+
+
+@router.get("/trades/journal")
+async def trades_journal(
+    days: int = Query(30, ge=1, le=120),
+    before: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    system: str | None = Query(None, pattern=SYSTEM_PATTERN),
+    mode: str | None = Query(None, pattern="^(paper|live)$"),
+    include_retired: bool = Query(False),
+):
+    """The daily journal, newest first: what each day's trades did, and the note written for it."""
+    from trading import journal
+    notes = await journal.notes()
+    return await asyncio.to_thread(journal.journal, notes, days, before, system, mode, include_retired)
+
+
+class JournalNote(BaseModel):
+    note: str = Field("", max_length=4000)
+
+
+@router.get("/trades/journal/{date}")
+async def trades_journal_day(date: str, system: str | None = Query(None, pattern=SYSTEM_PATTERN),
+                             mode: str | None = Query(None, pattern="^(paper|live)$"), include_retired: bool = Query(False)):
+    """One day in full: its summary, every trade that closed or opened on it, and its note."""
+    from trading import journal
+    if not journal.valid_date(date):
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    notes = await journal.notes()
+    return await asyncio.to_thread(journal.day, date, notes.get(date), system, mode, include_retired)
+
+
+@router.put("/trades/journal/{date}")
+async def trades_journal_note(date: str, req: JournalNote):
+    """Write (or, with an empty text, clear) the day's note."""
+    from trading import journal
+    if not journal.valid_date(date):
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    return {"date": date, "note": await journal.set_note(date, req.note)}
 
 
 @router.get("/experiments/strategy-lab")

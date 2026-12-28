@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from 'react'
 import HeaderClock from './components/ui/Clock'
-import { Zap, BarChart2, Briefcase, RefreshCw, AlertCircle, Activity, Clock, Radar, History, List, ShieldAlert, CandlestickChart, Microscope, Archive, Newspaper, Layers, Globe2, CalendarClock, Users, Crosshair, Trophy, FlaskConical, CreditCard, ShieldCheck, Lock } from 'lucide-react'
+import { Zap, BarChart2, Briefcase, RefreshCw, AlertCircle, Activity, Clock, Radar, History, List, ShieldAlert, CandlestickChart, Microscope, Archive, Newspaper, Layers, Globe2, CalendarClock, Users, Crosshair, Trophy, FlaskConical, CreditCard, ShieldCheck, Lock, BookOpen } from 'lucide-react'
 import { useAuth } from './auth/AuthProvider'
 import { SignIn } from './auth/SignIn'
 import { AccountMenu } from './components/account/AccountMenu'
@@ -32,6 +32,7 @@ const CompositePage = lazy(() => import('./components/CompositePage').then(m => 
 const ControlPage = lazy(() => import('./components/ControlPage').then(m => ({ default: m.ControlPage })))
 const CopyPage = lazy(() => import('./components/CopyPage').then(m => ({ default: m.CopyPage })))
 const MarketsPage = lazy(() => import('./components/MarketsPage').then(m => ({ default: m.MarketsPage })))
+const JournalPage = lazy(() => import('./components/JournalPage').then(m => ({ default: m.JournalPage })))
 const BooksPage = lazy(() => import('./components/BooksPage').then(m => ({ default: m.BooksPage })))
 const CalendarPage = lazy(() => import('./components/CalendarPage').then(m => ({ default: m.CalendarPage })))
 const NewsPage = lazy(() => import('./components/NewsPage').then(m => ({ default: m.NewsPage })))
@@ -41,7 +42,7 @@ const AdminPage = lazy(() => import('./components/AdminPage').then(m => ({ defau
 const SettingsPanel = lazy(() => import('./components/account/SettingsPanel').then(m => ({ default: m.SettingsPanel })))
 
 const SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'ADAUSDT']
-type Tab = 'all' | 'signal' | 'news' | 'calendar' | 'trade' | 'portfolio' | 'trades' | 'history' | 'markets' | 'copy' | 'mentor' | 'prop' | 'one' | 'control' | 'lab' | 'retired' | 'live' | 'books' | 'pricing' | 'admin'
+type Tab = 'all' | 'signal' | 'news' | 'calendar' | 'trade' | 'portfolio' | 'trades' | 'journal' | 'history' | 'markets' | 'copy' | 'mentor' | 'prop' | 'one' | 'control' | 'lab' | 'retired' | 'live' | 'books' | 'pricing' | 'admin'
 type Focus = { system: SystemKey; id: string }
 
 /**
@@ -51,7 +52,7 @@ type Focus = { system: SystemKey; id: string }
  */
 const TAB_FEATURE: Record<Tab, string | null> = {
   all: 'signals.live', signal: 'signals.live', news: 'news', calendar: 'calendar',
-  trade: 'trades', trades: 'trades', history: 'trades', portfolio: 'trades', books: 'trades',
+  trade: 'trades', trades: 'trades', journal: 'trades', history: 'trades', portfolio: 'trades', books: 'trades',
   markets: 'markets', copy: 'copy.view', mentor: 'mentor', prop: 'prop', one: 'one', control: 'control',
   lab: 'lab', retired: 'retired', live: 'mirror.exchange', pricing: null, admin: null,
 }
@@ -74,7 +75,7 @@ export default function App() {
 function Shell() {
   const { session, has, isAdmin } = useAuth()
   // The tab lives in the URL hash (#trades, #history…) so views can be bookmarked and shared.
-  const TABS: Tab[] = ['all', 'signal', 'news', 'calendar', 'trade', 'trades', 'history', 'markets', 'copy', 'mentor', 'prop', 'one', 'control', 'lab', 'retired', 'live', 'books', 'portfolio', 'pricing', 'admin']
+  const TABS: Tab[] = ['all', 'signal', 'news', 'calendar', 'trade', 'trades', 'journal', 'history', 'markets', 'copy', 'mentor', 'prop', 'one', 'control', 'lab', 'retired', 'live', 'books', 'portfolio', 'pricing', 'admin']
   const [tab, setTabState] = useState<Tab>(() => {
     const h = window.location.hash.slice(1).split('/')[0] as Tab
     return TABS.includes(h) ? h : 'all'
@@ -356,6 +357,7 @@ function Shell() {
             ['calendar', CalendarClock, 'Calendar'],
             ['trade', CandlestickChart, 'Trade'],
             ['trades', List, 'Trades'],
+            ['journal', BookOpen, 'Journal'],
             ['history', History, 'History'],
             ['markets', Globe2, 'Markets'],
             ['copy', Users, 'Copy'],
@@ -479,6 +481,9 @@ function Shell() {
 
           {/* Every trade from every system */}
           {tab === 'trades' && <TradesPage onChart={openOnChart} />}
+
+          {/* One entry per day, written from the day's trades, with a note */}
+          {tab === 'journal' && <JournalPage />}
 
           {/* Trade history + backtest — both wallets */}
           {tab === 'history' && <TradeHistory />}
