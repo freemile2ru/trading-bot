@@ -42,7 +42,7 @@ from storage import state as kv
 logger = logging.getLogger("trading.capital")
 
 BASE = 10_000.0
-TOTAL = float(os.getenv("CAPITAL_TOTAL_USD", "296500"))      # + $10k trend-long book (2026-11-23) on: $49k across the books + $56.5k copy books + $30k mentor's book + $49k autotrader as executor (2026-11-01) + $10k burst books (2026-11-06) + $10k burst shorts − $3k vol premium (2026-11-17) + $25k prop book (2026-11-09) + $10k reversal index leg (2026-11-17) + $50k composite book (2026-11-18)
+TOTAL = float(os.getenv("CAPITAL_TOTAL_USD", "276500"))      # − $20k burst books retired (2026-12-28); before that: + $10k trend-long book (2026-11-23) on: $49k across the books + $56.5k copy books + $30k mentor's book + $49k autotrader as executor (2026-11-01) + $10k burst books (2026-11-06) + $10k burst shorts − $3k vol premium (2026-11-17) + $25k prop book (2026-11-09) + $10k reversal index leg (2026-11-17) + $50k composite book (2026-11-18)
 TARGET_USD_DAY = float(os.getenv("DAILY_TARGET_USD", "500"))    # $500/day since 2026-11-14 (the user: "$500 return per day" on $5k of daily risk); $200 from 2026-10-29
 PLAN: dict[str, float] = {
     "carry": 8_000.0, "carry_q": 8_000.0, "events": 8_000.0,
@@ -50,13 +50,13 @@ PLAN: dict[str, float] = {
     "unlocks": 4_000.0,
     "auto": 50_000.0, "copy_trading": 32_750.0, "copy_stocks": 32_750.0,
     "weekly_rs": 1_000.0, "cascade": 500.0, "main": 1_000.0, "auction": 30_000.0,
-    "burst_up": 5_000.0, "burst_dip": 5_000.0,
-    "burst_down": 5_000.0, "burst_rip": 5_000.0,                  # 2026-11-17: the short mirrors, new money, local only until a verdict
     "prop": 25_000.0,
     "reversal_index": 10_000.0,                                   # 2026-11-17: the reversal signal in the alt index, local only until its verdict
     "trend_long": 10_000.0,                                       # 2026-11-23: long BTC & ETH above the 50-day mean, new money, local only until its verdict
     "composite": 50_000.0,                                        # 2026-11-18: the single system — the short slices with a record as one book, local only until its verdict
 }
+# 2026-12-28: the four burst books retired (the user's call; 301 trades, +$159, t 0.3 — see book_switches.RETIRED_BOOKS). Their
+# $5,000 entries leave the plan and the total falls by $20,000; what is in their wallets stays there as the record.
 # 2026-11-17: vol_premium retired (5 settled condors −$508, the open three −$216; see book_switches.RETIRED_BOOKS) — its $3,000
 # entry leaves the plan; what is left in its ledger ($2.2k) stays there as the record, nothing is moved by hand.
 # 2026-11-09: the prop book joins at $25,000 (new money) — Propr's Classic 1-Step account size, so its rules run at the

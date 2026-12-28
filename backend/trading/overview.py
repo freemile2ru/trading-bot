@@ -55,6 +55,7 @@ RETIRED_SYSTEMS = {"scalper": "order-flow scalper, retired 2026-09-29", "scalper
                    "stocks_claude": "stocks Claude-confirmed, retired 2026-10-19", "futures_claude": "futures Claude-confirmed, retired 2026-10-19",
                    "claude_swing": "Claude swing, retired 2026-11-02", "copy_futures": "copy trading · commodity perps, retired 2026-11-03",
                    "multi_factor": "multi-factor basket, retired 2026-11-07", "vol_premium": "vol premium condors, retired 2026-11-17",
+                   **{b: "burst book, retired 2026-12-28" for b in ("burst_up", "burst_dip", "burst_down", "burst_rip")},
                    # (2026-11-17: multi_factor had been missing here since its retirement, so its trades still counted in every total.)
                    **{f"copy_{m}_{v}": f"copy variant wallet, folded into the {m} copy book 2026-11-02" for m in ("crypto", "stocks", "futures") for v in ("wide", "fast", "late")}}
 SORTABLE = {"closed_ts", "opened_ts", "net_pnl", "gross_pnl", "r", "hold_min", "symbol", "notional",

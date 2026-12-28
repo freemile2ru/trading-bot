@@ -47,12 +47,12 @@ def _default(path: str, env: str) -> str:
 def test_limits_the_unattended_review_may_not_move():
     """docs/review/RUNBOOK.md: capital, the daily risk, the day stop, the caps, the target, the promoted books and real
     execution are the user's. A daily review that changes one of these fails here — it must not edit this test."""
-    assert _default("backend/trading/capital.py", "CAPITAL_TOTAL_USD") == "296500"
+    assert _default("backend/trading/capital.py", "CAPITAL_TOTAL_USD") == "276500"          # −$20k: the burst books retired 2026-12-28 (the owner)
     assert _default("backend/trading/capital.py", "DAILY_TARGET_USD") == "500"
     assert _default("backend/trading/capital.py", "COIN_CAP_PCT") == "4"
     assert _default("backend/trading/risk_budget.py", "DAILY_RISK_PCT") == "22"
     assert _default("backend/trading/risk_budget.py", "DAILY_RISK_STOP_PCT") == "5"
     assert _default("backend/trading/risk_budget.py", "DAILY_RISK_LEG_CAP_PCT") == "1"
     compose = (ROOT / "docker-compose.yml").read_text()
-    assert re.search(r"PROMOTED_BOOKS: main,auto,copy_trading,copy_stocks,prop,burst_rip\s", compose)
+    assert re.search(r"PROMOTED_BOOKS: main,auto,copy_trading,copy_stocks,prop\s", compose)
     assert not re.search(r"LIVE_TRADING_ALLOWED:\s*\"?true", compose) and not re.search(r"PROP_EXEC:\s*\"?(beta|live)", compose)

@@ -18,6 +18,42 @@ from scalper import config as SC
 
 RETIRED: list[dict] = [
     {
+        "key": "burst_books",
+        "score_inputs": {"result_r": 0.018, "result_note": "+0.02R a trade over 301 closed trades across the four books",
+                         "t": 0.3, "t_note": "t ≈ +0.3", "n": 301, "n_note": "closed trades (paper, four $5k books)", "lost_pct": 0.0},
+        "title": "Burst books (ride or fade a 5% five-minute move)",
+        "category": "Strategy",
+        "active": "2026-11-06 → 2026-12-28",
+        "retired": "2026-12-28",
+        "hypothesis": "After a ≥5% five-minute burst on one of the 40 most-traded perps (≥4σ of the day's 5-minute moves, on 3× volume) "
+                      "the next four hours are tradeable: ride an up-burst 15 minutes later (burst_up), buy a down-burst an hour later "
+                      "(burst_dip), and from 11-17 their short mirrors (burst_down, burst_rip). The spike lab's replay of 219 such "
+                      "bursts paid +165 bps a trade with a −42 bps median: a few runners carried it.",
+        "method": "Four $5,000 paper books, one trade per burst, a 15% disaster stop and a 4-hour hold, each judged at 40 trades and "
+                  "extended to 90. From 11-27 a trend/range gate on BTC's days let the books trade one side in a trend. burst_rip was "
+                  "promoted to production on 11-28, where it also carried the profit lock.",
+        "numbers": [
+            ("All four, local", "301 closed, +$159 on $20,000", "+0.02R a trade, t 0.3"),
+            ("burst_up / burst_dip", "80 trades +$171 · 59 trades −$15", "t 0.4 and 0.0; no trade since 11-27, refused by the trend gate"),
+            ("burst_down / burst_rip", "74 trades −$144 · 88 trades +$148", "t −0.5 and +0.5"),
+            ("burst_rip on production", "274 trades, −$347", "wins of about $8 against stops of about $38 under the profit lock"),
+            ("Trend/range gate", "\"gate stands\" at its 40 refusals, then \"gate wrong\" at 59", "three refused longs of +36% to +55% move the average; the median refusal lost 2.4%"),
+        ],
+        "why": [
+            "Seven weeks and 301 trades left every book inside chance. The average win and the average loss are the same size ($27 to "
+            "$40 against $23 to $27) at a win rate under 50%, so there is nothing for size to multiply.",
+            "The 2026-11-23 study had already found the cause: a burst says nothing about the next four hours beyond the coin's own "
+            "drift, ten coins make 63% of all bursts, and seven adaptations of the rules failed on the same data.",
+            "On production the profit lock turned the one promoted book into many $8 gains and a few full stops: −$347 over 274 "
+            "trades. The owner's call on 2026-12-28: \"retire the bursts and their data as they are not effective\".",
+        ],
+        "kept": "The burst detector and the spike lab stay on the research shelf. The one candidate the study left standing (a large-coin "
+                "dip held 12 to 24 hours) was never built and is still open.",
+        "removed": "Nothing deleted — the four books are switched off for good, leave every total and the capital plan (−$20,000), and "
+                   "burst_rip leaves production's book list. Their 301 trades stay on record (Trades tab, \"include retired\").",
+        "evidence": "trading/book_switches.RETIRED_BOOKS · docs/research (burst adaptations, 2026-11-23) · docs/review/REPORT-local.md",
+    },
+    {
         "key": "multi_factor",
         "score_inputs": {"result_r": -0.056, "result_note": "−0.06R a trade over 46 closed trades (95% range −$0.89 … +$0.40 a trade)",
                          "t": 1.0, "t_note": "t ≈ −1.0", "n": 46, "n_note": "closed trades (paper, $1k book)", "lost_pct": 1.4},

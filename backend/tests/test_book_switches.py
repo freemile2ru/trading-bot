@@ -17,12 +17,12 @@ def client():
 def test_every_book_is_listed_and_starts_on(client):
     d = client.get("/api/books").json()
     names = [b["name"] for b in d["books"]]
-    assert names == ["main", "auto", "carry", "futures_trend", "weekly_rs", "copy_stocks", "auction", "carry_q", "cascade", "events", "copy_trading", "unlocks", "burst_up", "burst_dip", "burst_down", "burst_rip", "prop", "reversal_index", "composite", "trend_long"]
+    assert names == ["main", "auto", "carry", "futures_trend", "weekly_rs", "copy_stocks", "auction", "carry_q", "cascade", "events", "copy_trading", "unlocks", "prop", "reversal_index", "composite", "trend_long"]
     assert "claude_swing" not in names and not any(n.startswith("copy_crypto_") for n in names)      # retired / folded 2026-11-02
     main = d["books"][0]
     assert main["enabled"] and main["mode"] == "paper" and main["unavailable"] is None
     retired = [r["name"] for r in d["retired"]]
-    assert {"auto_rules", "signals_rules", "signals_claude", "hold72", "fade24", "impulse", "scalper", "vol_premium"} <= set(retired)   # vol_premium retired 2026-11-17
+    assert {"auto_rules", "signals_rules", "signals_claude", "hold72", "fade24", "impulse", "scalper", "vol_premium", "burst_up", "burst_dip", "burst_down", "burst_rip"} <= set(retired)   # vol_premium 2026-11-17, the burst books 2026-12-28
 
 
 def test_books_turned_off_in_env_cannot_be_switched(client):
@@ -90,6 +90,8 @@ def test_retired_books_stay_off_and_cannot_be_switched(client):
     book_switches.RETIRED_BOOKS_ENFORCED = True
     try:
         assert not book_switches.enabled("hold72") and not book_switches.enabled("signals_claude")
+        assert not any(book_switches.enabled(b) for b in ("burst_up", "burst_dip", "burst_down", "burst_rip"))     # retired 2026-12-28
+        assert all(client.post(f"/api/books/{b}", json={"enabled": True}).status_code == 404 for b in ("burst_up", "burst_rip"))
         assert client.post("/api/books/hold72", json={"enabled": True}).status_code == 404
         trades = client.get("/api/trades/all").json()
         assert "hold72" not in trades["open_count"] and "signals_rules" not in trades["open_count"]
