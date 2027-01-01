@@ -4,18 +4,17 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
 
 ## Summary
 
-- Since 11-28 (read 12-31 at 02:00 UTC): the Mac −$2,820, production +$3,149. The books only the Mac runs are
-  −$2,425. 12-30 was the first good long day since the short gate shut on 12-21: production +$609 (nine closes,
-  eight up, two by hand), the Mac +$172. No outage on either machine.
-- **New for you: the autotrader's long gate refuses a long at the exchange's ordinary funding rate** (0.01%),
-  so on the Mac it has taken no reversal long since 12-29 and the reversal index book has stopped counting;
-  the coins it refused this week rose. It is a written rule and its own verdict still reads "gate stands", so
-  it was not changed (see "For your decision").
-- The first two longs without the profit lock (the Mac's prop book) closed at the 24-hour check at +1.21R and
-  +0.31R. Both short gate records read "gate stands"; the perpetual carry verdict is "pass"; composite "retire".
-- **Two fixes are tested on today's code and waiting for you** (732 tests pass). `main` on the Mac is fifteen
-  commits ahead of GitHub with your work of 12-28 to 12-30, so the review pushes only its notes, to a dated
-  branch, and deploys nothing. The app's Claude key is still out of credit.
+- Since 11-28 (read 01-01 at 02:00 UTC): the Mac −$4,070, production +$2,829. The books only the Mac runs are
+  −$3,065. 12-31 was a losing day on both: the Mac −$1,250 (its worst since 12-01), production −$321. All of it
+  is longs, bought while the short gate is shut and the other coins fell. No outage on either machine.
+- **New for you: production's long gate line now reads "gate wrong — switch it off"** (56 refused longs
+  settled, +2.96% each against −1.21% on five kept, t 2.45). 37 of the 56 are ZEC; the rest average +0.10%,
+  and the Mac's record of the same gate reads "gate stands". Not acted on (see "For your decision").
+- Longs without the profit lock on the Mac: five legs, −0.30R in all (two full stops on 12-31). The trend-long
+  book opened its first trade (ETH). Both short gate records read "gate stands"; carry "pass"; composite "retire".
+- **Two fixes are tested and waiting for you** (732 tests pass). `main` on the Mac is sixteen commits ahead of
+  GitHub with your work of 12-28 to 12-30, so the review pushes only its notes, to a dated branch, and deploys
+  nothing. The app's Claude key still looks out of credit.
 
 ## Changes shipped
 
@@ -29,7 +28,7 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   floor closes fall back to a stored mark the same way and were not touched.
   Checked 12-29: merges cleanly into today's `main`, full suite passes (727). Not merged: see "For your decision".
   Checked 12-30 on the `main` that holds the changes of 12-29: still merges cleanly, suite passes (732).
-  Checked 12-31: the same (732).
+  Checked 12-31: the same (732). 01-01: code unchanged since, not re-run.
 - **2026-12-04 — shipped and reverted the same day: the reversal index book checks its stop every minute.** Its
   stop fills at the index level when it is first read past the stop, and the only read is at the end of a pass that
   takes three to five minutes on the Mac. Both stop-outs on 12-03 were read late (1.4 and 4.5 minutes after the index
@@ -39,7 +38,8 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   registry token, not the change). It is on the branch `held/2026-12-04-reversal-index-mark-loop`, tests passing.
   To put it back: `git revert 8782e57` (corrected 12-29: merging the branch does nothing, because the branch is
   already inside `main` with its revert after it). Checked 12-29 on today's `main`: applies cleanly, suite passes (727).
-  Checked 12-30: still applies cleanly, suite passes (732). Checked 12-31: the same.
+  Checked 12-30: still applies cleanly, suite passes (732). Checked 12-31: the same. 01-01: code unchanged since,
+  not re-run; the index leg's stop was read late again on 12-31 (−1.08R, $39 over).
 - **2026-12-02 — the Mentor book reads each bar within a minute of its close.** It takes an entry only within 2.5
   minutes of a bar closing, but its check ran inside a pass that takes about three minutes on the Mac. In the first
   two sessions of its live record it logged five of twenty entries as "missed" (read 3–5 minutes late) and took no
@@ -64,7 +64,8 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
 
 ## For your decision
 
-- **The autotrader's long gate refuses longs at the ordinary funding rate (found 2026-12-31).** Since 11-14 a
+- **The autotrader's long gate refuses longs at the ordinary funding rate (found 2026-12-31); production's
+  line reads "gate wrong — switch it off" since 2027-01-01.** Since 11-14 a
   long is refused when the coin's last funding payment was 0.01% or more (`experiments/entry_cells.py`; the
   other live condition is the 12–16 UTC hours). 0.01% is the exchange's default: in a quiet market most coins
   sit on exactly that figure, so the gate refuses most longs. In the day to 02:00 on 12-31 the Mac's autotrader
@@ -85,6 +86,20 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   "above 0.01%" (a measurement, it changes no trade); if the split holds over more coins, move the line to
   "above 0.01%", which keeps what the research of 11-12 was pointing at (crowded longs) and lets the ordinary
   case trade. If production's line turns to "gate wrong — switch it off" in the next days, it will be on ZEC.
+  Update 01-01: **it did.** Production: 56 refused longs settled, +2.96% each over 24 hours (t 3.6), against
+  −1.21% on the five it kept; gap t 2.45, both halves positive: the written condition for switching it off.
+  What it rests on: 37 of the 56 are ZEC, refused slot after slot while it rose (+4.4% each); the other 19
+  (fourteen coins) average +0.10%; one row per coin per day gives +1.12%, t 1.1; refusals before 12-28 averaged
+  −0.22%, since 12-28 +7.9%. The Mac's record of the same gate reads "gate stands" (66 settled, +0.58% against
+  −0.63% on 89 kept, t 1.3; without ZEC the refused longs are −1.04%).
+  The two conditions point opposite ways on both machines: longs refused for funding at exactly 0.01% rose
+  (production 42, +4.4%; the Mac 16, +6.9%; mostly ZEC), longs refused only for the 12–16 UTC hours fell
+  (production 10, −2.0%; the Mac 10, −4.2%). Above 0.01% there are three rows in all.
+  Not acted on: the module says its verdict is read by you first, the switch is a setting on production, and
+  the line is one coin in one week against five trades. The Mac's autotrader did take one long the gate
+  passed on 12-31 (ZAMA, negative funding): a full stop, −$499, and −$536 on the index leg beside it.
+  Recommendation, unchanged: do not switch the whole gate off. Keep the 12–16 UTC condition, and read the
+  funding condition at "above 0.01%" beside today's line until it has more coins than ZEC in it.
 - **Two fixes are ready; say the word, or put them in yourself (2026-12-29).** Deploys work again, so the reason
   they were held is gone. Both were put on today's `main` in a scratch copy and the full suite passes (727).
   They were not merged because `main` on the Mac holds three commits of yours that are not on GitHub (the exit
@@ -94,6 +109,7 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   Update 12-30: `main` is now twelve commits ahead (your eight of 12-29 added, among them the reversal longs
   without the profit lock and the archive). Both fixes still fit and pass on it (732 tests).
   Update 12-31: fifteen commits ahead (the long survey lab added); both fixes still pass (732).
+  Update 01-01: sixteen commits ahead (yesterday's note; nothing of yours added on 12-31). Not re-run.
   Recommendation: when you push your own commits (that push takes the no-lock rule for longs to production, so
   it is yours to time), put both fixes in with them.
 - **The quarterly carry book lost $740 to the outage, and its verdict was never read (2026-12-29).** The book
@@ -123,6 +139,8 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   was a finding about the gate.
   Update 12-31: production 160 settled, 172 refused, the last 40 −2.81% each as shorts (t −2.7); the Mac 61
   settled, the last 40 −0.93%. Both "gate stands".
+  Update 01-01: production 172 settled, 184 refused, the last 40 −6.07% each as shorts (9 would have made
+  money, t −6.3); the Mac 73 settled, the last 40 −2.65%. Both "gate stands".
   Recommendation: keep the gate. One month in one kind of market is the evidence against it, and the three-year lab
   behind it (−316R ungated, −56R gated) is the evidence for it. What 12-16 to 12-19 argues for is a faster "BTC has
   turned up" reading than a 20-day mean, and that idea (faster gates) has been tested and rejected here before.
@@ -145,6 +163,8 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   Update 12-30: the run started by itself again; the key is still refused. The Mac lost its internet names
   again for two hours on 12-29 (02:54 to 04:55), the fault that began the long outage on 12-13.
   Update 12-31: the run started by itself; no outage on 12-30; the key is still refused.
+  Update 01-01: the run started by itself; no outage on 12-31. The console output is no longer kept (the app
+  was started by hand on 12-29), so the key's refusal could not be read; thirteen trade debriefs are waiting.
   Recommendation: a login item that runs `start.sh`; `claude setup-token` for the unattended run, as its own
   warning suggests; and connect the cloud reviewer (pending since 11-27), which is the only one that can report
   when the Mac is the thing that is down. The app's own Claude key also reports too low a balance (seen at the
@@ -153,6 +173,7 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   since 12-13 made +$2,841 (22 on the autotrader, +$2,309), while the autotrader's own exits over the same days
   lost $2,812 on 25 legs (the 24-hour check −$1,678 on 17). The record cannot tell the book's rule from the hand.
   Update 12-31: two more on 12-30 (the autotrader's STRK long +$53, the prop book's ZEC long +$221).
+  Update 01-01: one on 12-31 (the prop book's ZEC long, +$105).
   Recommendation: say whether hand closes should count in a book's verdict; if they are a rule ("take +1R"), it can
   be written down and tested like the others.
 - **The composite book's verdict is complete and reads "retire" (2026-12-09).** The one-book version of every
@@ -171,6 +192,7 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   Update 12-29: unchanged; it takes only shorts and the gate is shut, so it is idle.
   Update 12-30: after your archive it shows 63 legs since 11-28, −$326, −$8 a day over 41 days; still "retire", idle.
   Update 12-31: unchanged, idle.
+  Update 01-01: unchanged, idle.
   Recommendation: retire it, as its written rule says. It opens the same picks as the autotrader's reversal lane
   and the prop book, so nothing is lost by closing the third copy.
 - **The unlock lane puts a pair back every time its profit lock closes the short (found 2026-12-05).** The lane
@@ -255,6 +277,10 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   are the first legs without the profit lock.
   Update 12-31: production 107 trades, +$1,273 (+$367 on 12-30, seven longs, one closed by hand at +$221); the
   Mac's copy 114, t 1.1. The two no-lock longs closed at the 24-hour check: ZEC +$125, ALGO +$32.
+  Update 01-01: production 111 trades, +$1,206 (−$67 on 12-31; one closed by hand at +$105); the Mac's copy
+  117, t 0.9, −$102 on the day. New, small: the copy of a Mentor trade does not follow the Mentor book out
+  through the level. Five such trades had a copy: four copies went on to the full stop, and together they lost
+  4.30R where the Mentor book lost 2.85R (about $25 at $16 a leg). The module's text promises only the entry.
   Recommendation: do not buy the challenge yet; read it again after the book has traded through a week in which
   BTC rises.
 - **The Mentor book refuses trades for a stop it would never use (found 2026-12-03).** It skips an entry whose stop
@@ -273,6 +299,8 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
   target (+$96). The book is at 9 of 40.
   Update 12-31: three more on 12-30 (TSLA twice, AMD): seventeen. The book's one trade, an NVDA short, was
   +0.63R at best and closed at the session end at −$28. 10 of 40.
+  Update 01-01: two more on 12-31 (AMD, TSLA): nineteen. The book's one trade, a TSLA short, was out through
+  the level after 25 minutes at −$102. 11 of 40.
   Not changed: both are counting toward a 40-trade verdict and either fix restarts one of them.
   Recommendation: drop the check from the book (the 1.5% minimum has replaced it) when you next reset the count.
 - **The loss breaker tripped on the Mac on 2026-11-28 and is still on.** At 12:38 UTC the seven-day average across
@@ -305,50 +333,57 @@ Kept current by the `local` reviewer (docs/review/RUNBOOK.md). Counting from 202
 | Record | Count | Reading so far |
 |---|---|---|
 | Burst books and the burst trend/range gate | **retired by the owner on 2026-12-28** | at retirement: 301 trades, +$159, t 0.3 on the Mac; production's burst_rip 276 trades since 11-28, −$334. The gate's record ended with them (finished "gate stands" at 40; its running line read "gate wrong" at 59 on three entries). Records are on the Retired tab |
-| Short gate (40 refused shorts settled) | **both complete, both read "gate stands" at 12-31** | production: 160 settled, 172 refused; the last 40 −2.81% each as shorts over 24h, 18 would have made money, t −2.7 (it read "gate wrong", +1.26%, t 2.8 on 12-29 and from 12-13). The Mac: 61 settled, 73 refused, the last 40 −0.93%, t −0.9. By its own text reported, not acted on; see "For your decision" |
-| Long gate (funding ≥ 0.01%, 12–16 UTC; 40 refused longs settled) | **both past 40, both read "gate stands" at 12-31** | the Mac: 55 settled, refused +0.33% over 24h against kept −0.63%, t 1.2. Production: 46 settled, refused +1.90% against kept −1.21% (five trades), t 1.8; the last eleven are ZEC and ALGO at +8.3%. See "For your decision" |
+| Short gate (40 refused shorts settled) | **both complete, both read "gate stands" at 01-01** | production: 172 settled, 184 refused; the last 40 −6.07% each as shorts over 24h, 9 would have made money, t −6.3 (it read "gate wrong", +1.26%, t 2.8 on 12-29 and from 12-13). The Mac: 73 settled, 86 refused, the last 40 −2.65%, t −1.9. By its own text reported, not acted on; see "For your decision" |
+| Long gate (funding ≥ 0.01%, 12–16 UTC; 40 refused longs settled) | **both past 40; production reads "gate wrong — switch it off" from 01-01, the Mac "gate stands"** | production: 56 settled, refused +2.96% over 24h against kept −1.21% (five trades), t 2.45; 37 of the 56 are ZEC, the other 19 average +0.10%. The Mac: 66 settled, refused +0.58% against kept −0.63%, t 1.3. Read by the owner first; see "For your decision" |
 | Composite book (40 legs and 20 days) | **complete on 12-08 at 92 legs, 20 days: "retire"** | at the verdict −$1,027, −$51 a day against the $150 it needed. After the archive of 12-29 the page shows 63 legs since 11-28, −$326, −$8 a day over 41 days, still "retire". Idle (shorts only). Retiring it is yours, see "For your decision" |
 | Composite wide-floor shadow (40 legs) | **finished at 25 of 40** | the shadow lost 5% of its $50k and stopped on 11-27. The rule written in advance says the wide floor is adopted only if it never goes past that limit, so the 1% floor stays. No change to trading |
-| Reversal index leg (40 slots) | 7 of 40 (the count restarted from 11-28 with the archive of 12-29; it was 14) | −$261. A slot: index +0.02R, coin legs +0.14R. No slot since 12-29: it opens beside the autotrader's reversal legs and the long gate has refused them all (see "For your decision"). About $280 of the earlier loss is the late read on 12-03 (the fix is waiting, see "Changes shipped") |
-| Mentor book (40 trades from 11-28) | 10 of 40; its "live rule" record 24 of 40 at the 12-10 read | the book: two wins and eight losses, −$1,098. 12-30: one NVDA short, −$28 at the session end. The two differ, see "For your decision" |
+| Reversal index leg (40 slots) | 8 of 40 closed, a ninth open (the count restarted from 11-28 with the archive of 12-29; it was 14) | −$798. 12-31: an index long beside the autotrader's ZAMA long, stopped at −$536 (−1.08R, read late). It opens only beside the autotrader's reversal legs, and the long gate refuses most of them (see "For your decision"). About $280 of the earlier loss is the late read on 12-03 (the fix is waiting, see "Changes shipped") |
+| Mentor book (40 trades from 11-28) | 11 of 40; its "live rule" record 24 of 40 at the 12-10 read | the book: two wins and nine losses, −$1,201. 12-31: one TSLA short, −$102 out through the level. The two differ, see "For your decision" |
 | Weekly near-high book | 6 of 40 after the archive of 12-29 (it was 41, "inconclusive") | −$21 on the six |
 | Stock-copy shorts off (30 refusals with an outcome) | 7 refused on the Mac, 3 with an outcome (at the 12-03 read) | all three would have lost (−4.0%, −2.4%, −2.1%); off since 11-28 |
-| Prop (40, extended to 90 on the Mac) | production **107** since 11-28, the Mac **114** | production +$1,273 since 11-28; the Mac +$536 since 11-28, "inconclusive" (t 1.1; the page now says keep going to 120). See "For your decision" |
-| Production: stock copies | 28 closed since 11-28 (page not re-read) | −$289 since 11-28; no close on 12-30 |
-| Trend-long BTC/ETH | no trades | both coins under their 50-day means |
-| Carry, perpetual (60 days) | **complete on 12-27: "pass"** (read 12-31, 63.2 days) | funding paid 1.04 bps a day on the amount held against 1.16 expected (bar: half). No change asked for. Its page still prints "Running" |
-| Carry, quarterly (60 days) | **not read; clock restarted on 12-28** | the positions passed 60 days on 12-27 while the Mac was blind and were closed by the late roll at −$740 (on time: about +$290). New positions: day 2 of 60, equity $7,085. See "For your decision" |
+| Prop (40, extended to 90 on the Mac) | production **111** since 11-28, the Mac **117** | production +$1,206 since 11-28; the Mac +$435 since 11-28, "inconclusive" (t 0.9; the page now says keep going to 120). See "For your decision" |
+| Production: stock copies | 28 closed since 11-28 (page not re-read) | −$289 since 11-28; no close on 12-31 |
+| Trend-long BTC/ETH | day 0 of 180, first trade open | ETH long opened 01-01 00:00 (ETH 0.18% above its 50-day mean); BTC 7.8% under its own, no leg |
+| Carry, perpetual (60 days) | **complete on 12-27: "pass"** (read 01-01, 64.2 days) | funding paid 1.04 bps a day on the amount held against 1.16 expected (bar: half). No change asked for. Its page still prints "Running" |
+| Carry, quarterly (60 days) | **not read; clock restarted on 12-28** | the positions passed 60 days on 12-27 while the Mac was blind and were closed by the late roll at −$740 (on time: about +$290). New positions: day 3 of 60, equity $7,018. See "For your decision" |
 
 ## Results by book
 
-Closed trades on the Mac, read 12-31 at 02:00 UTC. Trades opened before 11-28 were archived by the owner on
+Closed trades on the Mac, read 01-01 at 02:00 UTC. Trades opened before 11-28 were archived by the owner on
 12-29, so "all time" on the Mac is now the same as "since 11-28" (the prop book excepted). "Last 7 days" is
-trades closed from 12-24 02:00; the Mac was blind until 12-28 16:26. The burst books were retired on 12-28.
+trades closed from 12-25 02:00; the Mac was blind until 12-28 16:26. The burst books were retired on 12-28.
 
 | Book | Trades since 11-28 | Win rate | P&L since 11-28 | Last 7 days |
 |---|---|---|---|---|
 | composite | 63 | 57% | −$326 | 6 trades, −$176 (outage closes) |
-| reversal_index | 7 | 57% | −$261 | 1 trade, −$169 |
-| auction (Mentor) | 10 | 20% | −$1,098 | 2 trades, +$68 |
+| reversal_index | 8 | 50% | −$798 | 2 trades, −$706 |
+| auction (Mentor) | 11 | 18% | −$1,201 | 3 trades, −$35 |
 | carry_q | 4 | 0% | −$740 | 4 trades, −$740 (the late roll) |
-| carry | open | – | funding 1.04 bps a day, equity +$208 | – |
-| trend_long | 0 | – | $0 | – |
+| carry | open | – | funding 1.04 bps a day, equity +$159 | – |
+| trend_long | 0 (one open) | – | $0 | – |
 
-The Mac's local copies of production's books since 11-28: auto −$745 (101 trades; last 7 days 8, +$172), prop
-+$536 (66; last 7 days 11, +$84), copy books −$186 (31; last 7 days 5, +$131).
+The Mac's local copies of production's books since 11-28: auto −$1,220 (103 trades; last 7 days 10, −$303), prop
++$435 (69; last 7 days 14, −$17), copy books −$220 (33; last 7 days 7, +$97).
 
-Production, covered here while the cloud reviewer is not running (closed trades, read 12-31):
+Production, covered here while the cloud reviewer is not running (closed trades, read 01-01):
 
 | Book | Trades since 11-28 | P&L since 11-28 | Last 7 days |
 |---|---|---|---|
-| auto | 121 | +$2,858 | 15, +$208 |
-| prop | 107 | +$1,273 | 21, +$376 |
-| copy_trading | 10 | −$693 | 1, −$56 |
+| auto | 122 | +$2,606 | 13, −$386 |
+| prop | 111 | +$1,206 | 21, +$197 |
+| copy_trading | 11 | −$694 | 2, −$56 |
 | copy_stocks | 28 | −$289 | 0 |
 | burst_rip (retired 12-28) | 276 | −$334 | – |
 
 ## Incidents
 
+- 2027-01-01: no outage on either machine on 12-31. Production: healthy, the 12-28 version, no deploy; −$321
+  on six closes, one by hand (+$105). The Mac −$1,250: the reversal lane's longs and the index leg stopped out
+  while the other coins fell. **Production's long gate line turned to "gate wrong — switch it off"**, on ZEC
+  (left for the owner). The Mac's `main` is sixteen commits ahead of GitHub, so only the note went out, to the
+  branch `claude/daily-review-2027-01-01`. The app's Claude key still looks refused (the console output is not
+  kept, so it was read from the waiting debriefs). The cloud reviewer has still not run; production read
+  (read-only, nothing written).
 - 2026-12-31: no outage on either machine on 12-30. Production: healthy, the 12-28 version, no deploy; +$609
   on nine closes, two of them by hand (+$274). Found that the autotrader's long gate refuses longs at the
   ordinary funding rate, which is why the Mac's autotrader has opened no reversal long since 12-29 (a written
@@ -457,6 +492,7 @@ Production, covered here while the cloud reviewer is not running (closed trades,
 
 ## Tested and rejected
 
+- 2027-01-01 — nothing new tested.
 - 2026-12-31 — nothing new tested.
 - 2026-12-30 (the owner's session, from its commit, so nobody retests them) — **the long survey lab**: turn of
   the month, low-carry timing of a BTC long and extreme fear are rejected; negative funding and price under
